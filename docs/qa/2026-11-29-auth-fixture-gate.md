@@ -45,3 +45,5 @@ Evidence is retained in `native-auth-gate-20261129`: full logs, xcresults, sourc
 All UI data/services are synthetic. No real account credentials, external email or OAuth provider, live registration, or live referral settlement were used. The earlier legal-entry failure record is unchanged; retirement of the disconnected tests does not convert it into an original pass.
 
 The existing `9e7c4d0` device archive predates this product change. This gate does not qualify a new device archive, signing, distribution, HTTPS multi-image Merge, the final deployment combination, a distinct writable rollback target, or the three privacy P0 items. The overall release goal remains open.
+
+Subsequent artifact-only follow-up: the same product commit now has a [qualified unsigned device archive](2026-11-29-auth-device-candidate.md). This leaves the original gate and its boundary at execution unchanged.

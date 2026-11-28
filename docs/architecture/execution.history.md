@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-11-29 — Device archive after signup focus correction
+
+Archived exact product commit `2670b00`, bound to the existing 54/21 local gate without rerunning functional tests. All 2,572 Git files, nine clean pinned dependencies, production/iPhone-only/arm64/iOS 16 metadata, 13 privacy manifests, dSYM identity, and 84-file ZIP/native extraction were verified. The same build reports zero structured errors and two ordinary warnings; its contradictory console diagnostic remains retained. No signing, device installation or release-wide completion is claimed. See the [current artifact](../qa/2026-11-29-auth-device-candidate.md).
+
 ## 2026-11-29 — Account entry and native return focus
 
 Both Change email and native Back reproduced a covered Continue after the fixture was aligned to the actual welcome navigation. Signup now requests focus from a private UIKit appearance callback instead of a fixed delay; failed focus-state/responder experiments were withdrawn. Five disconnected signup-referral cases are explicitly retired, and authenticated referral Retry/Discard uses the current flow. Exact native text replacement, 54 frozen-source package/source checks, both simulator builds, four focused UI checks and the full current 21-case list passed. Historical failures, the Production console anomaly and the old device archive remain bounded in the [qualification record](../qa/2026-11-29-auth-fixture-gate.md).
