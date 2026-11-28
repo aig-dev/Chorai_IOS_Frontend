@@ -13,6 +13,8 @@
 
 The required UI selector list now includes the navigation test (14 entries). Its previous 13-test full run is historical; this change ran the affected selectors above, not a fresh full 14-test suite. The content-loading test is separately opt-in: set `CHORAI_UI_TEST_PUBLISHED_LEGAL=1` in the generated xctestrun test target's EnvironmentVariables and select `ArcNoteUITests/ArcNoteUITests/testAccountPrivacyLoadsPublishedLegalDocuments`. The ordinary navigation test also opens public URLs but does not require network success; only the opt-in test requires published content.
 
+A subsequent full 14-case run and its Home test corrections are recorded separately in [the fixed UI gate report](2026-11-29-native-ui-gate.md). The results above retain their original scope.
+
 ## Retained attempts and limits
 
 The first live-test wrapper assumed another xctestrun shape and stopped before launching tests. It was corrected against the generated named-target format. The first separate simulator build failed with ENOSPC; removing only four task-owned historical DerivedData caches allowed the same frozen sources to build. Existing logs, xcresults, source snapshots, archives, databases and storage were preserved. Attachments were re-exported and checked after space recovery.

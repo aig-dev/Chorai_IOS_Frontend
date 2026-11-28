@@ -272,9 +272,10 @@ final class ArcNoteUITests: XCTestCase {
         menuShot.name = "Fidelity native Home menu"
         menuShot.lifetime = .keepAlways
         add(menuShot)
-        waitForButton("popup-menu.item.edit").tap()
+        tapFirstHittableButton(label: "Edit")
         let back = waitForButton("cardEditorLeadingAction")
         XCTAssertTrue(waitFor("cardEditorBodyWebView").exists)
+        assertRenderedEditorParagraph("Recent field note 22")
         XCTAssertTrue(app.staticTexts["Note"].exists)
         let editorShot = XCTAttachment(screenshot: app.screenshot())
         editorShot.name = "Fidelity real editor"
@@ -287,6 +288,7 @@ final class ArcNoteUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Home"].isHittable)
         waitFor("home.card.body.\(noteIdentifier)").tap()
         let directBack = waitForButton("cardEditorLeadingAction")
+        assertRenderedEditorParagraph("Recent field note 22")
         XCTAssertFalse(app.tabBars.buttons["Home"].isHittable,
                        "Opening an existing note directly must also cover the browsing tab bar")
         directBack.tap()
@@ -502,7 +504,7 @@ final class ArcNoteUITests: XCTestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: 15))
         let localID = String(menu.identifier.dropFirst("home.card.menu.".count))
         menu.tap()
-        tap("popup-menu.item.remove")
+        tapFirstHittableButton(label: "Remove")
         app.buttons.matching(identifier: "card-action.remove.confirm").firstMatch.tap()
         waitForMissing("home.card.menu.\(localID)")
         XCTAssertFalse(exists("card-action.retry", timeout: 1))
