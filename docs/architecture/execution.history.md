@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-11-29 — Current device candidate after Home fix
+
+Rebuilt the unsigned device Release archive from exact product commit `9e7c4d0`, closing the artifact gap after the Home state-publication fix. Git blobs/modes, nine pinned dependencies, actual production/iOS 16/arm64 settings, matching dSYM, all 13 privacy manifests and 84 packaged files were checked. The initial metadata extraction failure, isolated header-alias repair and contradictory console diagnostic remain recorded; Xcode reports zero structured build errors and two ordinary warnings. No product change, new UI test run, signing or distribution is claimed. See [bounded qualification](../qa/2026-11-29-device-candidate.md).
+
 ## 2026-11-29 — Idempotent Home confirmation dismissal
 
 The fixed Home removal flow retained a SwiftUI runtime warning after its functional assertions passed. The archived runtime backtrace, symbolicated against the matching product UUID, identified the system confirmation binding calling `dismissRemovalDialog()` after its published target was already empty. Guarding that no-op keeps synchronous state ownership and the exact pending target while avoiding a publication during view reconciliation. The regression first failed at four duplicate-publication assertions, then all 15 action-store tests passed; original UI and build qualification are recorded separately in the [bounded evidence](../qa/2026-11-29-home-dismissal-warning.md). No lifecycle transaction, authorization or synchronization contract changed.
