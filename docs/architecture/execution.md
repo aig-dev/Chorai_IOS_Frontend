@@ -65,7 +65,7 @@ Runtime cases, synthetic measurements and limitations are recorded in [render/im
 - [Native Swift 6 boundary checks](../qa/2026-11-21-native-bridge-validation.md) cover import subscription races, security-scoped resource lifetime, off-main JPEG execution, and actor ownership.
 - [Ordinary-account sync checkpoint](../qa/2026-11-21-ordinary-note-sync.md): full CoreFlow 1071 cases passed with all six actual API cases enabled and zero skips. The transient recovery case creates its own interrupted local record; it does not require a previous test run's recovery directory. Final production NOTE composition remains a separate gate.
 
-- Run the daily local gate with `make check-concurrency-required IOS_DEVICE=<dedicated-simulator-UUID>` for App-hosted tests and the [ten required UI cases](../../scripts/ios-ui-gate-selectors.json). See the [first-launch checkpoint](../qa/2026-11-21-prelaunch-boundaries.md#concurrency-and-daily-gate-baselines) for validation and CI status.
+- Run the daily local gate with `make check-concurrency-required IOS_DEVICE=<dedicated-simulator-UUID>` for App-hosted tests and the [required UI cases](../../scripts/ios-ui-gate-selectors.json). See the [first-launch checkpoint](../qa/2026-11-21-prelaunch-boundaries.md#concurrency-and-daily-gate-baselines) for validation and CI status.
 - The migration command `make check-concurrency` keeps its original behavior. It reports that simulator tests were skipped when `IOS_DEVICE` is unset and uses the original six UI cases when a device is specified. See [Swift 6 migration validation](../qa/2026-11-20-swift6-migration-validation.md).
 - CoreFlow: `swift test --package-path Packages/CoreFlow`.
 - App-hosted tests: shared `ArcNoteTests` scheme, Local configuration, isolated network sessions.
@@ -181,6 +181,7 @@ A native owned-card menu must send `local-note:` removal through the existing
 `LocalNotesController.setLifecycle` operation. The local transaction is authoritative
 for My Notes; the coordinator owns the guarded cloud deletion, retry and receipt.
 The native confirmation and current account/environment validation remain intact.
+System confirmation dismissal is idempotent: if Confirm or an earlier system callback already cleared the visible target, `OwnedCardActionStore.dismissRemovalDialog()` publishes nothing. The separately retained exact pending target still supports dismissal-before-confirm ordering; Cancel, replacement and session retirement keep their existing invalidation rules. This avoids publishing into SwiftUI while it reconciles the dismissed dialog. See the [runtime warning regression](../qa/2026-11-29-home-dismissal-warning.md).
 The failed-sync local Trash regression and real Go
 edit/relaunch/delete/restore/purge flow pass. Cloud-only action routing is unchanged.
 

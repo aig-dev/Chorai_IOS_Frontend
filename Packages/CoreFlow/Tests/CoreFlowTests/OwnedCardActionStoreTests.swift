@@ -41,6 +41,37 @@ final class OwnedCardActionStoreTests: XCTestCase {
         XCTAssertEqual(service.requests.count, 1)
     }
 
+    func testRepeatedSystemDismissalDoesNotPublishOrLoseTheConfirmedTarget() async {
+        let service = ActionService()
+        let store = OwnedCardActionStore(service: service)
+        var publications = 0
+        let observation = store.objectWillChange.sink { publications += 1 }
+        defer { observation.cancel() }
+
+        store.dismissRemovalDialog()
+        XCTAssertEqual(publications, 0, "A hidden dialog has no state to publish")
+
+        let target = card("A")
+        store.requestRemoval(of: target)
+        store.dismissRemovalDialog()
+        let afterDismissal = publications
+        store.dismissRemovalDialog()
+        XCTAssertEqual(publications, afterDismissal)
+
+        // SwiftUI may dismiss before the button callback, then reconcile again.
+        store.confirmRemoval(of: target)
+        let afterConfirmation = publications
+        store.dismissRemovalDialog()
+        XCTAssertEqual(publications, afterConfirmation)
+        await waitFor { store.commitRevision == 1 }
+        let afterCommit = publications
+        store.dismissRemovalDialog()
+        XCTAssertEqual(publications, afterCommit)
+        XCTAssertEqual(service.requests, [.init(cardID: "A", operation: .remove)])
+        XCTAssertEqual(store.lastCommit, .removed(cardID: "A"))
+        XCTAssertTrue(store.isRemoved(cardID: "A"))
+    }
+
     func testDismissedConfirmationCannotDeleteAfterAnotherTargetReplacesIt() async {
         let service = ActionService()
         let store = OwnedCardActionStore(service: service)

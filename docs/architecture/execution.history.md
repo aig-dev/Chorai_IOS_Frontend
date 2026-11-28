@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-11-29 — Idempotent Home confirmation dismissal
+
+The fixed Home removal flow retained a SwiftUI runtime warning after its functional assertions passed. The archived runtime backtrace, symbolicated against the matching product UUID, identified the system confirmation binding calling `dismissRemovalDialog()` after its published target was already empty. Guarding that no-op keeps synchronous state ownership and the exact pending target while avoiding a publication during view reconciliation. The regression first failed at four duplicate-publication assertions, then all 15 action-store tests passed; original UI and build qualification are recorded separately in the [bounded evidence](../qa/2026-11-29-home-dismissal-warning.md). No lifecycle transaction, authorization or synchronization contract changed.
+
 ## 2026-11-28 — App privacy manifest and device archive
 
 An independent Release device archive compiled successfully but lacked the app-owned required-reason manifest. The app target now packages the CA92.1 declaration for existing app-local UserDefaults use. Both simulator configurations, the unsigned device archive and persisted Swift 6 settings pass; actual resources match source and the device executable is unchanged. Initial extraction and missing-manifest results remain recorded. No runtime data behavior or functional test coverage changed. Signing, export and complete privacy disclosure remain open in the [qualification record](../qa/2026-11-28-device-archive.md).

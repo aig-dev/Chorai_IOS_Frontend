@@ -132,7 +132,11 @@ public final class OwnedCardActionStore: ObservableObject {
 
     /// A system confirmation can dismiss its binding before delivering its button.
     /// Keep that exact pending target until Confirm, Cancel, or a different action.
-    public func dismissRemovalDialog() { removalTarget = nil }
+    public func dismissRemovalDialog() {
+        // SwiftUI can reconcile a dismissal after Confirm already cleared it.
+        guard removalTarget != nil else { return }
+        removalTarget = nil
+    }
 
     public func cancelRemoval() {
         removalTarget = nil
