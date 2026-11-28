@@ -32,6 +32,25 @@ struct AccountPrivacyView: View {
                     navigateToBlockedUsers = true
                 }
             }
+            SettingsFormSection(title: "Legal", identifier: "account-privacy.legal.section") {
+                NavigationLink {
+                    WebViewPage(url: ChoraiWebDestination.privacy, title: "Privacy Policy")
+                        .navigationTitle("Privacy Policy")
+                        .navigationBarTitleDisplayMode(.inline)
+                } label: {
+                    Text("Privacy Policy").frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("account-privacy.privacy-policy")
+
+                NavigationLink {
+                    WebViewPage(url: ChoraiWebDestination.terms, title: "User Agreement")
+                        .navigationTitle("User Agreement")
+                        .navigationBarTitleDisplayMode(.inline)
+                } label: {
+                    Text("User Agreement").frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("account-privacy.user-agreement")
+            }
         }
         .scrollContentBackground(.hidden)
         .choraiPageBackground()

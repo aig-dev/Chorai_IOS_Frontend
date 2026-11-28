@@ -4386,6 +4386,53 @@ final class ArcNoteUITests: XCTestCase {
         )
     }
 
+    func testAccountPrivacyOpensBothLegalDocuments() throws {
+        verifyAccountPrivacyLegalDocuments(requirePublishedContent: false)
+    }
+
+    func testAccountPrivacyLoadsPublishedLegalDocuments() throws {
+        guard ProcessInfo.processInfo.environment["CHORAI_UI_TEST_PUBLISHED_LEGAL"] == "1" else {
+            throw XCTSkip("Requires explicit opt-in to the public policy website")
+        }
+        verifyAccountPrivacyLegalDocuments(requirePublishedContent: true)
+    }
+
+    private func verifyAccountPrivacyLegalDocuments(requirePublishedContent: Bool) {
+        app.launchArguments.append("--ui-test-settings")
+        app.launch()
+
+        waitFor("screen.settings.loaded")
+        tap("settings.account-privacy")
+        waitFor("screen.account-privacy")
+
+        for (identifier, title, heading) in [
+            ("account-privacy.privacy-policy", "Privacy Policy", "Privacy Policy"),
+            ("account-privacy.user-agreement", "User Agreement", "Terms of Service")
+        ] {
+            let entry = waitForButton(identifier)
+            for _ in 0..<4 where !entry.isHittable { app.swipeUp() }
+            XCTAssertTrue(entry.isHittable)
+            XCTAssertGreaterThanOrEqual(entry.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(entry.frame.width, 44)
+            captureVisual("\(identifier)-entry")
+            entry.tap()
+
+            let navigation = app.navigationBars[title]
+            XCTAssertTrue(navigation.waitForExistence(timeout: 10))
+            let webView = app.webViews.firstMatch
+            XCTAssertTrue(webView.waitForExistence(timeout: 10))
+            if requirePublishedContent {
+                let contentHeading = webView.staticTexts[heading].firstMatch
+                XCTAssertTrue(contentHeading.waitForExistence(timeout: 30),
+                              "The published document must load inside the WebView")
+                XCTAssertTrue(contentHeading.isHittable)
+            }
+            captureVisual(identifier)
+            navigation.buttons.firstMatch.tap()
+            waitFor("screen.account-privacy")
+        }
+    }
+
     func testSettingsEditProfileBackReturnsToSettings() throws {
         app.launchArguments.append("--ui-test-settings")
         app.launch()

@@ -83,8 +83,8 @@ struct SignUpView: View {
         var title: String { self == .terms ? "User Agreement" : "Privacy Policy" }
         var url: URL {
             self == .terms
-                ? URL(string: "https://chorai.app/terms")!
-                : URL(string: "https://chorai.app/privacy")!
+                ? ChoraiWebDestination.terms
+                : ChoraiWebDestination.privacy
         }
     }
 

@@ -11,5 +11,6 @@
   "ArcNoteUITests/NativeRemediationVisualTests/testTrashCancelAndRejectedDeleteKeepTheOriginalNote",
   "ArcNoteUITests/ArcNoteUITests/testHomeRemovalKeepsLocalTrashWhenSyncIsUnavailable",
   "ArcNoteUITests/ArcNoteUITests/testChatWithoutSendAcknowledgementRetainsComposer",
-  "ArcNoteUITests/ArcNoteUITests/testChatRestoresLatestSentMessageAndHydratesCompactAttachment"
+  "ArcNoteUITests/ArcNoteUITests/testChatRestoresLatestSentMessageAndHydratesCompactAttachment",
+  "ArcNoteUITests/ArcNoteUITests/testAccountPrivacyOpensBothLegalDocuments"
 ]
