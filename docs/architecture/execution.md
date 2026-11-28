@@ -1,6 +1,8 @@
 # iOS execution boundaries
 
-2026-11-29: the current `9e7c4d0` product has a source-verified iPhoneOS arm64 Release archive, retaining production routing, iOS 16 and all 13 privacy manifests. It remains unsigned and undistributed; see the [current device candidate](../qa/2026-11-29-device-candidate.md).
+2026-11-29: signup requests focus after its native page appearance instead of a fixed delay, keeping Continue above the keyboard after Change email or Back. The auth fixture uses the production welcome navigation; obsolete signup referral fixtures are retired while authenticated referral recovery remains covered. The current [bounded account-entry gate](../qa/2026-11-29-auth-fixture-gate.md) passed 54 package/source checks and 21 UI cases.
+
+The last qualified device Release archive uses `9e7c4d0` and predates this signup change. It retains production routing, iOS 16 and all 13 privacy manifests but remains unsigned and undistributed; see its [qualification boundary](../qa/2026-11-29-device-candidate.md).
 
 2026-11-27: the shared editor enforces the first-release representation boundary before transactions commit and preserves unsupported documents as read-only. See the [implementation and qualification boundary](../qa/2026-11-27-first-release-editor.md). The [same-note ordinary-account cross-client flow](../qa/2026-11-27-cross-client-note.md) is qualified; remaining R3 and Merge conditions stay open.
 

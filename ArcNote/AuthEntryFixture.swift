@@ -41,13 +41,7 @@ extension EnvironmentValues {
 struct AuthEntryFixtureScreen: View {
     @StateObject private var service = AuthEntryFixtureService()
     @StateObject private var codeStore = PrivateBetaCodeStoreFixture(storedCode: nil)
-    @State private var path = NavigationPath()
     @State private var phase: Phase = .entry
-
-    private enum EntryPage: Hashable {
-        case signIn
-        case privateBeta
-    }
 
     private enum Phase {
         case entry
@@ -59,26 +53,13 @@ struct AuthEntryFixtureScreen: View {
         Group {
             switch phase {
             case .entry:
-                NavigationStack(path: $path) {
+                NavigationStack {
                     ChoraiWelcomeView(
-                        onLogin: { path.append(EntryPage.signIn) },
-                        onStart: { path.append(EntryPage.privateBeta) },
                         remembersIntroduction: false,
                         startsWithSignIn: ProcessInfo.processInfo.environment[
                             "CHORAI_AUTH_ENTRY_STARTS_WITH_SIGN_IN"
                         ] == "1"
                     )
-                    .navigationDestination(for: EntryPage.self) { page in
-                        switch page {
-                        case .signIn:
-                            SignInView()
-                        case .privateBeta:
-                            PrivateBetaEntryView(
-                                preflighter: AuthEntryFixturePreflight(),
-                                codeStore: codeStore
-                            )
-                        }
-                    }
                 }
             case .interests:
                 ChooseInterestsView(

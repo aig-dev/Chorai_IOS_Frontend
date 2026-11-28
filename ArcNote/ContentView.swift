@@ -377,6 +377,7 @@ struct ContentView_Previews: PreviewProvider {
 }
 
 struct ChoraiWelcomeView: View {
+    @Environment(\.authEntryOverrides) private var authEntryOverrides
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("chorai_introduction_seen") private var introductionSeen = false
     @State private var showSplash = true
@@ -417,7 +418,12 @@ struct ChoraiWelcomeView: View {
         .background((page == 2 ? sparkBackground : ChoraiTheme.background).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(isPresented: $showSignIn) { SignInView() }
-        .navigationDestination(isPresented: $showPrivateBeta) { PrivateBetaEntryView() }
+        .navigationDestination(isPresented: $showPrivateBeta) {
+            PrivateBetaEntryView(
+                preflighter: authEntryOverrides?.preflighter ?? NetworkAccess.shared,
+                codeStore: authEntryOverrides?.codeStore ?? KeychainStore.shared
+            )
+        }
         .task(id: reduceMotion) {
             guard !didFinishStartup else { return }
             if reduceMotion {

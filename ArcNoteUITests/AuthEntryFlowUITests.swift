@@ -45,6 +45,14 @@ final class AuthEntryFlowUITests: XCTestCase {
     }
 
     func testChangingSignupEmailClearsPreviousVerificationCode() {
+        assertEmailChangeAfterReturningToEmail(usingNativeBack: false)
+    }
+
+    func testNativeBackToSignupEmailKeepsContinueReachable() {
+        assertEmailChangeAfterReturningToEmail(usingNativeBack: true)
+    }
+
+    private func assertEmailChangeAfterReturningToEmail(usingNativeBack: Bool) {
         let app = launch()
         openSignup(app)
 
@@ -54,12 +62,53 @@ final class AuthEntryFlowUITests: XCTestCase {
         let code = app.textFields["signup.code"]
         type("123456", into: code)
 
-        let changeEmail = app.buttons["signup.change-email"]
-        XCTAssertTrue(changeEmail.waitForExistence(timeout: 5))
-        if !changeEmail.isHittable { app.swipeUp() }
-        changeEmail.tap()
+        if usingNativeBack {
+            let back = app.navigationBars.buttons["Back"]
+            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            back.tap()
+        } else {
+            let changeEmail = app.buttons["signup.change-email"]
+            XCTAssertTrue(changeEmail.waitForExistence(timeout: 5))
+            if !changeEmail.isHittable { app.swipeUp() }
+            changeEmail.tap()
+        }
+        XCTAssertTrue(email.waitForExistence(timeout: 5))
+        let returnedAction = app.buttons["signup.continue"]
+        let settledAboveKeyboard = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                let keyboard = app.keyboards.firstMatch
+                guard keyboard.exists, returnedAction.exists, !code.exists else { return false }
+                let frame = returnedAction.frame
+                let keyboardFrame = keyboard.frame
+                // Hittability can throw while a pop still has transient frames.
+                // Wait for valid geometry; the explicit check below still requires a hit target.
+                return frame.width > 0 && frame.height > 0 && frame.maxY.isFinite
+                    && keyboardFrame.height > 0 && app.frame.intersects(keyboardFrame)
+                    && app.frame.contains(frame)
+                    && frame.maxY <= keyboardFrame.minY + 1
+            },
+            object: nil
+        )
+        let settled = XCTWaiter.wait(for: [settledAboveKeyboard], timeout: 5)
+        if settled != .completed {
+            capture("signup-email-return-layout", in: app)
+            let keyboard = app.keyboards.firstMatch
+            let state = XCTAttachment(string: """
+                keyboardExists=\(keyboard.exists), codeExists=\(code.exists)
+                actionExists=\(returnedAction.exists), appFrame=\(app.frame)
+                actionFrame=\(returnedAction.exists ? returnedAction.frame : .zero)
+                keyboardFrame=\(keyboard.exists ? keyboard.frame : .zero)
+                """)
+            state.name = "signup-email-return-geometry"
+            state.lifetime = .keepAlways
+            add(state)
+        }
+        XCTAssertEqual(settled, .completed,
+                       "Returning to email must restore the primary action above the keyboard")
+        assertSubmitAboveKeyboard(returnedAction, in: app)
         replace("reader@example.invalid", with: "writer@example.invalid", in: email)
-        app.buttons["signup.continue"].tap()
+        assertSubmitAboveKeyboard(returnedAction, in: app)
+        returnedAction.tap()
 
         XCTAssertTrue(code.waitForExistence(timeout: 5))
         XCTAssertNotEqual(code.value as? String, "123456")
@@ -386,6 +435,12 @@ final class AuthEntryFlowUITests: XCTestCase {
     }
 
     private func replace(_ previous: String, with value: String, in field: XCUIElement) {
-        type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count) + value, into: field)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, previous)
+        // Select the single-line value with the native text-selection gesture.
+        // A plain tap or long press can only move the caret on newer keyboards.
+        field.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        field.typeText(value)
+        XCTAssertEqual(field.value as? String, value)
     }
 }

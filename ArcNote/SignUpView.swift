@@ -601,7 +601,6 @@ private struct SignUpStepPage<Extras: View, Footer: View>: View {
     @ViewBuilder let extras: () -> Extras
     @ViewBuilder let footer: () -> Footer
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private enum InputFocus { case plain, secure }
     @FocusState private var focusedInput: InputFocus?
@@ -735,13 +734,13 @@ private struct SignUpStepPage<Extras: View, Footer: View>: View {
         .onChange(of: busy) { working in
             if working { focusedInput = nil }
         }
-        .task {
-            // Delay focus until the native push finishes; a canceled push also cancels this task.
-            do {
-                try await Task.sleep(nanoseconds: reduceMotion ? 50_000_000 : 370_000_000)
+        .background {
+            SignUpPageAppearance {
                 guard !busy else { return }
                 focusCurrentInput()
-            } catch {}
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 
@@ -814,6 +813,43 @@ private struct SignUpStepPage<Extras: View, Footer: View>: View {
         guard enabled else { return }
         focusedInput = nil
         onSubmit()
+    }
+}
+
+/// SwiftUI appearance can precede completion of a native navigation transition.
+/// Request keyboard focus only after this page's UIKit appearance completes.
+@MainActor
+private struct SignUpPageAppearance: UIViewControllerRepresentable {
+    let onAppearance: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller {
+        let controller = Controller()
+        controller.onAppearance = onAppearance
+        return controller
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.onAppearance = onAppearance
+    }
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.onAppearance = nil
+    }
+
+    final class Controller: UIViewController {
+        var onAppearance: (() -> Void)?
+
+        override func loadView() {
+            view = UIView()
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard view.window != nil else { return }
+            onAppearance?()
+        }
     }
 }
 

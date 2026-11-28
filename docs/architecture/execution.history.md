@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-11-29 — Account entry and native return focus
+
+Both Change email and native Back reproduced a covered Continue after the fixture was aligned to the actual welcome navigation. Signup now requests focus from a private UIKit appearance callback instead of a fixed delay; failed focus-state/responder experiments were withdrawn. Five disconnected signup-referral cases are explicitly retired, and authenticated referral Retry/Discard uses the current flow. Exact native text replacement, 54 frozen-source package/source checks, both simulator builds, four focused UI checks and the full current 21-case list passed. Historical failures, the Production console anomaly and the old device archive remain bounded in the [qualification record](../qa/2026-11-29-auth-fixture-gate.md).
+
 ## 2026-11-29 — Current device candidate after Home fix
 
 Rebuilt the unsigned device Release archive from exact product commit `9e7c4d0`, closing the artifact gap after the Home state-publication fix. Git blobs/modes, nine pinned dependencies, actual production/iOS 16/arm64 settings, matching dSYM, all 13 privacy manifests and 84 packaged files were checked. The initial metadata extraction failure, isolated header-alias repair and contradictory console diagnostic remain recorded; Xcode reports zero structured build errors and two ordinary warnings. No product change, new UI test run, signing or distribution is claimed. See [bounded qualification](../qa/2026-11-29-device-candidate.md).

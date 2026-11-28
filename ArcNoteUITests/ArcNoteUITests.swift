@@ -2685,7 +2685,11 @@ final class ArcNoteUITests: XCTestCase {
             storedCode: "CRAI-BR8K"
         )
 
-        replaceShortFixtureText("private-beta.code", with: "CRAI-BR8K")
+        XCTAssertEqual(
+            waitFor("private-beta.code").value as? String,
+            "CRAI-BR8K",
+            "The pending code must be restored before the authoritative check"
+        )
         waitForButton("private-beta.continue", timeout: 3).tap()
 
         XCTAssertEqual(
@@ -4266,6 +4270,20 @@ final class ArcNoteUITests: XCTestCase {
         waitFor("invitation-credits.redeem.pending")
         waitFor("invitation-credits.redeem.retry")
         waitFor("invitation-credits.redeem.discard")
+        XCTAssertEqual(
+            waitFor("invitation-credits.redeem.code").value as? String,
+            "MixedCase09"
+        )
+        tap("invitation-credits.redeem.retry")
+        waitFor("invitation-credits.redeem.success")
+        assertInvitationFixtureHasNoPendingRedemption()
+
+        launchInvitationCreditFixture(mode: "redeem-failure")
+        submitInvitationFixtureCode("MixedCase09")
+        waitFor("invitation-credits.redeem.error")
+        tap("invitation-credits.redeem.discard")
+        assertInvitationFixtureHasNoPendingRedemption()
+        XCTAssertFalse(app.descendants(matching: .any)["invitation-credits.redeem.success"].exists)
 
         launchInvitationCreditFixture(mode: "redeem-success")
         submitInvitationFixtureCode("MixedCase09")
@@ -4283,80 +4301,6 @@ final class ArcNoteUITests: XCTestCase {
         waitFor("invitation-rewards.empty")
         launchInvitationCreditFixture(mode: "ledger-empty")
         waitFor("credit-ledger.empty")
-    }
-
-    func testSignupInvitationBlankCode() throws {
-        launchSignupInvitationFixture(mode: "blank")
-        tapSignupFixtureAction("signup.create-account")
-        waitForLabel(
-            "signup.fixture.trace",
-            expected: "register,complete"
-        )
-        XCTAssertEqual(waitFor("signup.fixture.registrar-count").label, "1")
-    }
-
-    func testSignupInvitationInvalidCode() throws {
-        launchSignupInvitationFixture(mode: "invalid")
-        tapSignupFixtureAction("signup.create-account")
-        waitForLabel(
-            "signup.fixture.trace",
-            expected: "validate,invalid"
-        )
-        waitFor("signup.invitation.error")
-        XCTAssertEqual(waitFor("signup.fixture.registrar-count").label, "0")
-    }
-
-    func testSignupInvitationPartialSuccessAndRetry() throws {
-        launchSignupInvitationFixture(mode: "redeem-failure")
-        tapSignupFixtureAction("signup.create-account")
-        waitForLabel(
-            "signup.fixture.trace",
-            expected:
-                "validate,register,session-established,redeem,persist-pending"
-        )
-        XCTAssertEqual(waitFor("signup.fixture.normalized-code").label, "MixedCase09")
-        XCTAssertEqual(waitFor("signup.fixture.registrar-count").label, "1")
-        waitFor("signup.invitation.partial")
-
-        tapSignupFixtureAction("signup.invitation.retry")
-        waitForLabel(
-            "signup.fixture.recovery-trace",
-            expected: "redeem,complete"
-        )
-        XCTAssertEqual(waitFor("signup.fixture.registrar-count").label, "1")
-    }
-
-    func testSignupInvitationValidAndTransportFixtures() throws {
-        launchSignupInvitationFixture(mode: "valid")
-        tapSignupFixtureAction("signup.create-account")
-        waitForLabel(
-            "signup.fixture.trace",
-            expected:
-                "validate,register,session-established,redeem,complete"
-        )
-        XCTAssertEqual(waitFor("signup.fixture.normalized-code").label, "MixedCase09")
-
-        launchSignupInvitationFixture(mode: "validation-transport")
-        tapSignupFixtureAction("signup.create-account")
-        waitForLabel(
-            "signup.fixture.trace",
-            expected: "validate,retry-or-remove"
-        )
-        waitFor("signup.invitation.retry-validation")
-        waitFor("signup.invitation.remove-code")
-        XCTAssertEqual(waitFor("signup.fixture.registrar-count").label, "0")
-    }
-
-    func testSignupInvitationContinuePartialFixture() throws {
-        launchSignupInvitationFixture(mode: "redeem-failure")
-        tapSignupFixtureAction("signup.create-account")
-        waitFor("signup.invitation.partial")
-        tapSignupFixtureAction("signup.invitation.continue")
-        waitForLabel(
-            "signup.fixture.recovery-trace",
-            expected: "complete-with-pending"
-        )
-        XCTAssertEqual(waitFor("signup.fixture.registrar-count").label, "1")
     }
 
     func testSettingsShowsChoraProfileEntry() throws {
@@ -10736,26 +10680,6 @@ final class ArcNoteUITests: XCTestCase {
         app.launch()
     }
 
-    private func launchSignupInvitationFixture(mode: String) {
-        if app.state != .notRunning {
-            app.terminate()
-        }
-        app = XCUIApplication()
-        app.launchArguments.append("--ui-test-signup-invitation")
-        app.launchEnvironment["CHORAI_SIGNUP_INVITATION_FIXTURE_MODE"] = mode
-        app.launch()
-        waitFor("screen.signup")
-    }
-
-    private func tapSignupFixtureAction(_ identifier: String) {
-        let action = waitFor(identifier)
-        for _ in 0..<6 where !action.isHittable {
-            app.swipeUp()
-        }
-        XCTAssertTrue(action.isHittable)
-        action.tap()
-    }
-
     private func openInvitationCreditDetail(
         link: String,
         screen: String,
@@ -10807,6 +10731,13 @@ final class ArcNoteUITests: XCTestCase {
             file: file,
             line: line
         )
+    }
+
+    private func assertInvitationFixtureHasNoPendingRedemption() {
+        XCTAssertFalse(app.descendants(matching: .any)["invitation-credits.redeem.pending"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["invitation-credits.redeem.error"].exists)
+        XCTAssertNotEqual(waitFor("invitation-credits.redeem.code").value as? String, "MixedCase09")
+        XCTAssertFalse(waitFor("invitation-credits.redeem.submit").isEnabled)
     }
 
     private func submitInvitationFixtureCode(_ code: String) {
