@@ -480,52 +480,6 @@ private struct BlockNoteRuntimeDocumentAdapter: Sendable {
         )
     }
 
-    static func requiresRuntimeAdaptation(contentJSON: String?) -> Bool {
-        guard let contentJSON,
-              let sourceData = contentJSON.data(using: .utf8),
-              let sourceDocument = try? decodeDocument(from: sourceData),
-              sourceDocument.envelopeMetadata != nil,
-              !sourceDocument.blocks.isEmpty,
-              let adapter = try? BlockNoteRuntimeDocumentAdapter(
-                  contentJSON: contentJSON,
-                  displayURLsByMediaReference: [:],
-                  preservesStandardProjection: false
-              ),
-              let runtimeData = adapter.runtimeDocumentJSON.data(using: .utf8),
-              let runtimeDocument = try? decodeDocument(from: runtimeData),
-              runtimeDocument.envelopeMetadata == sourceDocument.envelopeMetadata,
-              let addsRuntimeProps = addsRuntimeProps(
-                  source: sourceDocument.blocks,
-                  runtime: runtimeDocument.blocks
-              ) else {
-            return false
-        }
-        return addsRuntimeProps
-    }
-
-    private static func addsRuntimeProps(
-        source: [RuntimeBlock],
-        runtime: [RuntimeBlock]
-    ) -> Bool? {
-        guard source.count == runtime.count else { return nil }
-        for (sourceBlock, runtimeBlock) in zip(source, runtime) {
-            guard sourceBlock.id == runtimeBlock.id,
-                  sourceBlock.type == runtimeBlock.type,
-                  let childAdds = addsRuntimeProps(
-                      source: sourceBlock.children,
-                      runtime: runtimeBlock.children
-                  ) else {
-                return nil
-            }
-            if runtimeBlock.props.contains(where: { key, value in
-                sourceBlock.props[key] != value
-            }) || childAdds {
-                return true
-            }
-        }
-        return false
-    }
-
     mutating func adapt(_ message: BlockNoteEditorMessage) throws -> BlockNoteEditorMessage {
         switch message {
         case let .documentChanged(revision, contentJSON, fallbackMarkdown):
@@ -636,14 +590,20 @@ private struct BlockNoteRuntimeDocumentAdapter: Sendable {
     private mutating func mergeBlock(_ runtime: RuntimeBlock) throws -> RuntimeBlock {
         let outputID = outputID(for: runtime.id)
         let original = originalsByID[runtime.id]
-        let props: [String: RuntimeJSONValue]
+        var props: [String: RuntimeJSONValue]
         if let original {
             if preservesStandardProjection {
                 var projected = original.props
                 if let runtimeKeys = Self.runtimePropKeys(for: runtime.type) {
                     for key in runtimeKeys {
                         if let runtimeValue = runtime.props[key] {
-                            projected[key] = runtimeValue
+                            if runtime.type == original.type, original.props[key] == nil,
+                               runtimeValue == Self.runtimeDefaults(for: runtime.type)[key] {
+                                // Initialization supplies defaults without editing the source.
+                                projected.removeValue(forKey: key)
+                            } else {
+                                projected[key] = runtimeValue
+                            }
                         } else {
                             projected.removeValue(forKey: key)
                         }
@@ -676,6 +636,14 @@ private struct BlockNoteRuntimeDocumentAdapter: Sendable {
             props = preservesStandardProjection
                 ? runtime.props
                 : Self.newBlockProps(runtime)
+        }
+
+        if let original, runtime.type == "image",
+           original.props["mediaRef"] != nil,
+           runtime.props["url"] == initialRuntimeImageURLsByID[runtime.id] {
+            // Resolving an image for display is not an edit. Keep its stored
+            // URL (or its absence) while the runtime still shows that image.
+            props["url"] = original.props["url"]
         }
 
         let children = try runtime.children.map { try mergeBlock($0) }
@@ -948,9 +916,9 @@ public extension BlockNoteInitialDocument {
         BlockNoteInitialDocument(
             contentJSON: contentJSON,
             fallbackMarkdown: fallbackMarkdown,
-            profile: BlockNoteRuntimeDocumentAdapter.requiresRuntimeAdaptation(
-                contentJSON: contentJSON
-            ) ? .mergeArtifact : .standard,
+            // Published notes use the ordinary editor. The draft Merge editor
+            // selects its restricted preservation profile explicitly.
+            profile: .standard,
             displayURLsByMediaReference: displayURLsByMediaReference
         )
     }

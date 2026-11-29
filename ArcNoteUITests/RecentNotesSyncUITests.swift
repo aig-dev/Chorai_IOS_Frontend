@@ -8,6 +8,88 @@ import os
 
 @MainActor
 final class RecentNotesSyncUITests: XCTestCase {
+    func testOpeningImageNoteDoesNotWriteAndOneEditStillSaves() throws {
+        continueAfterFailure = false
+        let server = try RecentNotesServer(includesRemoteImage: true, libraryFixture: .activeNote)
+        let tile = CGRect(x: 0, y: 0, width: 64, height: 48)
+        server.serveImage(UIGraphicsImageRenderer(size: tile.size).pngData { canvas in
+            UIColor.magenta.setFill(); canvas.fill(tile)
+        })
+        defer { server.stop() }
+        let app = XCUIApplication()
+        app.launchEnvironment = [APIEnvironment.overrideEnvironmentKey: try server.start(),
+            "CHORAI_UI_TEST": "1", "CHORAI_UI_TEST_AUTH_TOKEN": server.token,
+            "CHORAI_UI_TEST_ACTOR_ID": server.actorID]
+        defer { app.terminate() }
+        let home = app.tabBars.buttons["Home"]
+        let editor = app.descendants(matching: .any).matching(identifier: "cardEditorBodyWebView").firstMatch
+        let close = app.buttons["cardEditorLeadingAction"]
+        func open(_ marker: String) {
+            app.launch()
+            XCTAssertTrue(home.waitForExistence(timeout: 15)); home.tap()
+            let row = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", marker)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 15)); row.tap()
+            XCTAssertTrue(editor.waitForExistence(timeout: 10))
+            XCTAssertTrue(editor.images.matching(NSPredicate(format: "label == %@", "Trail picture")).firstMatch.waitForExistence(timeout: 15))
+            let context = CIContext()
+            let visibleImage = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                guard let shot = editor.screenshot().image.cgImage else { return false }
+                let sample = CIImage(cgImage: shot).transformed(by: CGAffineTransform(scaleX: 0.1, y: 0.1))
+                let bounds = sample.extent.integral
+                let rowBytes = Int(bounds.width) * 4
+                var bytes = [UInt8](repeating: 0, count: rowBytes * Int(bounds.height))
+                context.render(sample, toBitmap: &bytes, rowBytes: rowBytes, bounds: bounds, format: .RGBA8,
+                    colorSpace: CGColorSpaceCreateDeviceRGB())
+                return stride(from: 0, to: bytes.count, by: 4).filter { i in
+                    bytes[i] > 220 && bytes[i + 1] < 45 && bytes[i + 2] > 210
+                }.count > 120
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [visibleImage], timeout: 10), .completed,
+                "The editor must render the downloaded image, not only an accessibility placeholder")
+            let shot = XCTAttachment(screenshot: editor.screenshot())
+            shot.name = "resolved-image-" + marker
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        func closeAndAssertWriteCount(_ expected: Int) {
+            XCTAssertTrue(close.waitForExistence(timeout: 5)); close.tap()
+            XCTAssertTrue(home.waitForExistence(timeout: 10))
+            XCTAssertFalse(editor.exists)
+            let unexpected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                server.noteBodyWriteAttempts != expected
+            }, object: nil)
+            unexpected.isInverted = true
+            XCTAssertEqual(XCTWaiter.wait(for: [unexpected], timeout: 3), .completed)
+            XCTAssertEqual(server.noteBodyWriteAttempts, expected)
+        }
+        open("Recent field note 22")
+        XCTAssertGreaterThan(server.imageContentReads, 0)
+        closeAndAssertWriteCount(0)
+        app.terminate()
+        open("Recent field note 22")
+        XCTAssertEqual(server.noteBodyWriteAttempts, 0)
+        let paragraph = editor.textViews.firstMatch.staticTexts.firstMatch
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 10))
+        paragraph.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
+        app.typeText("x")
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            server.noteBodyWriteAttempts == 1 && server.lastWrittenBody?.contains("x") == true
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 15), .completed)
+        let document = try XCTUnwrap(server.lastWrittenDocument)
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(document.utf8)) as? [String: Any])
+        let blocks = try XCTUnwrap(root["blocks"] as? [[String: Any]])
+        let image = try XCTUnwrap(blocks.first { $0["type"] as? String == "image" })
+        let props = try XCTUnwrap(image["props"] as? [String: Any])
+        XCTAssertEqual(props["mediaRef"] as? String, "media_trail")
+        XCTAssertEqual(props["url"] as? String, "/api/media/media_trail/content?asset_id=ast_22")
+        closeAndAssertWriteCount(1)
+        app.terminate()
+        open("x")
+        closeAndAssertWriteCount(1)
+    }
+
     func testUnrelatedSameSessionCreateCannotAuthorizeCleanup() async throws {
         let server = try RecentNotesServer(libraryFixture: .twoCreates)
         defer { server.stop() }
@@ -336,7 +418,10 @@ final class RecentNotesSyncUITests: XCTestCase {
         }
         func typeInNote(_ text: String) {
             XCTAssertTrue(editor.waitForExistence(timeout: 10))
-            editor.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.035)).tap()
+            // Target rendered text; editor height includes the empty writing floor.
+            let paragraph = editor.textViews.firstMatch.staticTexts.firstMatch
+            XCTAssertTrue(paragraph.waitForExistence(timeout: 10))
+            paragraph.tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
             app.typeText(text)
         }
@@ -441,7 +526,13 @@ final class RecentNotesSyncUITests: XCTestCase {
             recent.tap()
         }
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
-        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.10)).tap()
+        if newNote {
+            editor.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.10)).tap()
+        } else {
+            let paragraph = editor.textViews.firstMatch.staticTexts.firstMatch
+            XCTAssertTrue(paragraph.waitForExistence(timeout: 10))
+            paragraph.tap()
+        }
         let insertPhoto = app.buttons["cardEditorFormatInlineImage"]
         XCTAssertTrue(insertPhoto.waitForExistence(timeout: 8))
         insertPhoto.tap()
@@ -610,6 +701,12 @@ final class RecentNotesServer: @unchecked Sendable {
     private var recentNoteChange: RemoteChange?
     private var sawRemoteImage = false
     private var imageBytes: Data?
+    private var bodyWriteAttempts = 0
+    private var writtenBody: String?
+    private var writtenDocument: String?
+    var lastWrittenDocument: String? { queue.sync { writtenDocument } }
+    var noteBodyWriteAttempts: Int { queue.sync { bodyWriteAttempts } }
+    var lastWrittenBody: String? { queue.sync { writtenBody } }
     private var contentReads = 0
     var imageContentReads: Int { queue.sync { contentReads } }
     func serveImage(_ data: Data?) { queue.sync { imageBytes = data } }
@@ -719,6 +816,9 @@ final class RecentNotesServer: @unchecked Sendable {
             return
         }
         let path = url.path
+        if (method == "POST" && path == "/api/cards") || (method == "PUT" && path == "/api/cards/ast_22") {
+            bodyWriteAttempts += 1
+        }
         switch (method, path) {
         case (_, let route) where route.hasPrefix("/api/cards/") && route.hasSuffix("/pin"):
             pinPaths.append(method + " " + route)
@@ -873,6 +973,8 @@ final class RecentNotesServer: @unchecked Sendable {
                   let base = update["base_sync_token"] as? String, base == cards[index]["sync_token"] as? String,
                   let content = update["content"] as? String, let document = update["content_json"] as? String
             else { send(connection, status: 409); return }
+            writtenBody = content
+            writtenDocument = document
             cards[index]["content"] = content
             cards[index]["content_json"] = document
             cards[index]["sync_token"] = "token-edited"

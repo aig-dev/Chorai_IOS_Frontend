@@ -1,15 +1,131 @@
+import CoreFlow
 import XCTest
 @testable import BlockNoteEditor
 
 final class BlockNoteBridgeSessionTests: XCTestCase {
-    func testExistingCardSelectsMergeProfileOnlyForExactAdaptableEnvelope() throws {
+
+    func testResolvedImageDisplayURLDoesNotChangeCommittedDocument() throws {
+        for envelope in [false, true] {
+            for sparse in [false, true] {
+                for storedURL in ["https://cdn.chorai.example/history/image.png", nil] as [String?] {
+                    let raw = try imageProjectionDocument(envelope: envelope, sparse: sparse, storedURL: storedURL)
+                    var (session, runtime) = try imageProjectionSession(raw)
+                    let snapshot = try XCTUnwrap(session.receive(.snapshot(requestID: "read-only", revision: 1,
+                        contentJSON: runtime, fallbackMarkdown: "Evidence")).snapshot)
+                    let expected = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as AnyObject
+                    let actual = try JSONSerialization.jsonObject(with: Data(snapshot.contentJSON.utf8)) as AnyObject
+                    XCTAssertTrue(expected.isEqual(actual), "Display resolution must preserve the complete document")
+                    let before = CardEditingDraft(title: nil, content: "Evidence", contentJSON: raw, tags: [], isPublic: false)
+                    let after = CardEditingDraft(title: nil, content: snapshot.fallbackMarkdown,
+                        contentJSON: snapshot.contentJSON, tags: [], isPublic: false)
+                    XCTAssertTrue(after.isCommitEquivalent(to: before), "Read-only display must remain a clean editor draft")
+                    let changed = session.receive(.documentChanged(revision: 2, contentJSON: runtime, fallbackMarkdown: "Evidence"))
+                    guard case let .documentChanged(body)? = changed.events.first else { return XCTFail("Expected body event") }
+                    XCTAssertEqual(body.contentJSON, snapshot.contentJSON)
+                }
+            }
+        }
+    }
+
+    func testResolvedImageStillPersistsCaptionChanges() throws {
+        for envelope in [false, true] {
+            let storedURL = "https://cdn.chorai.example/history/image.png"
+            let raw = try imageProjectionDocument(envelope: envelope, sparse: true, storedURL: storedURL)
+            var (session, runtime) = try imageProjectionSession(raw)
+            runtime = try changingImageProps(in: runtime, to: ["caption": "Changed evidence"])
+            let snapshot = try XCTUnwrap(session.receive(.snapshot(requestID: "caption", revision: 1,
+                contentJSON: runtime, fallbackMarkdown: "Changed evidence")).snapshot)
+            let saved = try imageProps(in: snapshot.contentJSON)
+            XCTAssertEqual(saved["mediaRef"] as? String, "med_0123456789abcdef")
+            XCTAssertEqual(saved["url"] as? String, storedURL)
+            XCTAssertEqual(saved["caption"] as? String, "Changed evidence")
+            let original = CardEditingDraft(title: nil, content: "Evidence", contentJSON: raw, tags: [], isPublic: false)
+            let changed = CardEditingDraft(title: nil, content: snapshot.fallbackMarkdown,
+                contentJSON: snapshot.contentJSON, tags: [], isPublic: false)
+            XCTAssertFalse(changed.isCommitEquivalent(to: original))
+        }
+    }
+
+    func testResolvedImageReplacementDoesNotReuseOldMediaAuthority() throws {
+        for envelope in [false, true] {
+            let raw = try imageProjectionDocument(envelope: envelope, sparse: false, storedURL: nil)
+            var (session, runtime) = try imageProjectionSession(raw)
+            let replacement = "chorai-note-media://attachment/new-upload"
+            runtime = try changingImageProps(in: runtime, to: ["url": replacement])
+            let snapshot = try XCTUnwrap(session.receive(.snapshot(requestID: "replacement", revision: 1,
+                contentJSON: runtime, fallbackMarkdown: "Evidence")).snapshot)
+            let saved = try imageProps(in: snapshot.contentJSON)
+            XCTAssertNil(saved["mediaRef"])
+            XCTAssertEqual(saved["url"] as? String, replacement)
+        }
+    }
+
+    func testSparseOrdinaryImageResizeIsPreserved() throws {
+        for envelope in [false, true] {
+            let raw = try imageProjectionDocument(envelope: envelope, sparse: true, storedURL: nil)
+            var (session, runtime) = try imageProjectionSession(raw)
+            runtime = try changingImageProps(in: runtime, to: ["previewWidth": 333])
+            let snapshot = try XCTUnwrap(session.receive(.snapshot(requestID: "resize", revision: 1,
+                contentJSON: runtime, fallbackMarkdown: "Evidence")).snapshot)
+            let saved = try imageProps(in: snapshot.contentJSON)
+            XCTAssertEqual(saved["previewWidth"] as? Int, 333)
+            XCTAssertEqual(saved["mediaRef"] as? String, "med_0123456789abcdef")
+            XCTAssertNil(saved["url"])
+        }
+    }
+
+    private func imageProps(in json: String) throws -> [String: Any] {
+        let object = try JSONSerialization.jsonObject(with: Data(json.utf8))
+        let blocks = try XCTUnwrap((object as? [[String: Any]]) ?? (object as? [String: Any])?["blocks"] as? [[String: Any]])
+        return try XCTUnwrap(blocks.first?["props"] as? [String: Any])
+    }
+
+    private func changingImageProps(in json: String, to changes: [String: Any]) throws -> String {
+        let object = try JSONSerialization.jsonObject(with: Data(json.utf8))
+        var root = object as? [String: Any]
+        var blocks = try XCTUnwrap((object as? [[String: Any]]) ?? root?["blocks"] as? [[String: Any]])
+        var props = try XCTUnwrap(blocks[0]["props"] as? [String: Any])
+        props.merge(changes) { _, new in new }
+        blocks[0]["props"] = props
+        if root != nil { root?["blocks"] = blocks }
+        return String(decoding: try JSONSerialization.data(withJSONObject: root as Any? ?? blocks), as: UTF8.self)
+    }
+
+    private func imageProjectionDocument(envelope: Bool, sparse: Bool, storedURL: String?) throws -> String {
+        var props: [String: Any] = ["mediaRef": "med_0123456789abcdef", "name": "Image"]
+        if !sparse {
+            props.merge(["backgroundColor": "default", "caption": "Evidence", "previewWidth": 960,
+                         "showPreview": true, "textAlignment": "left"]) { _, new in new }
+        }
+        props["url"] = storedURL
+        let blocks: [[String: Any]] = [["id": "blk_image", "type": "image", "props": props, "content": [], "children": []]]
+        let object: Any = envelope ? ["blocks": blocks, "editor_kind": "blocknote", "schema_version": 1] : blocks
+        return String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+    }
+
+    private func imageProjectionSession(_ raw: String) throws -> (BlockNoteEditorBridgeSession, String) {
+        let preview = "chorai-note-media://attachment/resolved-preview"
+        var session = BlockNoteEditorBridgeSession(document: .existingCard(contentJSON: raw,
+            fallbackMarkdown: "Evidence", displayURLsByMediaReference: ["med_0123456789abcdef": preview]), editable: true)
+        guard case let .initialize(_, value, _, _, _) = session.navigationFinished().commands.first else {
+            throw NSError(domain: "Expected initialize", code: 1)
+        }
+        let json = try XCTUnwrap(value)
+        let object = try JSONSerialization.jsonObject(with: Data(json.utf8))
+        let blocks = try XCTUnwrap((object as? [[String: Any]]) ?? (object as? [String: Any])?["blocks"] as? [[String: Any]])
+        XCTAssertEqual((blocks[0]["props"] as? [String: Any])?["url"] as? String, preview)
+        _ = session.receive(.ready(protocolVersion: 3, schemaVersion: 1))
+        return (session, json)
+    }
+
+    func testExistingCardUsesOrdinaryProfileForSparseAndCompleteEnvelopes() throws {
         let committed = #"{"blocks":[{"children":[],"content":[{"styles":{},"text":"Merged body","type":"text"}],"id":"blk_sec_01","props":{},"type":"paragraph"}],"editor_kind":"blocknote","schema_version":1}"#
         XCTAssertEqual(
             BlockNoteInitialDocument.existingCard(
                 contentJSON: committed,
                 fallbackMarkdown: "Merged body"
             ).profile,
-            .mergeArtifact
+            .standard
         )
 
         let standard = #"{"blocks":[{"children":[{"children":[],"content":[{"styles":{"italic":true},"text":"Nested detail","type":"text"}],"id":"blk_nested","props":{"backgroundColor":"default","textAlignment":"left","textColor":"default"},"type":"paragraph"}],"content":[{"styles":{},"text":"Regular body","type":"text"}],"id":"blk_regular","props":{"backgroundColor":"default","textAlignment":"left","textColor":"default"},"type":"paragraph"},{"children":[],"content":[],"id":"blk_image","props":{"backgroundColor":"default","caption":"Evidence","mediaRef":"med_0123456789abcdef","name":"Merged image","previewWidth":960,"semanticRole":"evidence","showPreview":true,"textAlignment":"right","url":"https://cdn.chorai.example/history/image.png"},"type":"image"}],"content":"Regular body\nNested detail","editor_kind":"blocknote","schema_version":1,"tags":["Design","Merged"],"title":"Regular body"}"#

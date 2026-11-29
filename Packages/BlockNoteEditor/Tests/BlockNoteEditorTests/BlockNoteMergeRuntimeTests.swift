@@ -5,6 +5,46 @@ import XCTest
 
 @MainActor
 final class BlockNoteMergeRuntimeTests: XCTestCase {
+    func testResolvedImageRendersWithoutChangingBundledEditorSnapshot() async throws {
+        let ready = expectation(description: "resolved image editor ready")
+        let loaded = expectation(description: "resolved image bytes requested")
+        let preview = "chorai-note-media://attachment/resolved-preview"
+        let bytes = try XCTUnwrap(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        var terminal: BlockNoteEditorAvailability?
+        let controller = BlockNoteEditorController()
+        let document = BlockNoteInitialDocument.existingCard(contentJSON: Self.completeStandardEnvelope,
+            fallbackMarkdown: "Regular body", displayURLsByMediaReference: ["med_0123456789abcdef": preview])
+        let coordinator = BlockNoteEditorCoordinator(document: document, editable: true, controller: controller,
+            localImageSource: .init(scheme: "chorai-note-media") { url in
+                XCTAssertEqual(url.absoluteString, preview)
+                loaded.fulfill()
+                return (bytes, "image/png")
+            }) { event in
+                if case let .availabilityChanged(value) = event, value != .loading, terminal == nil {
+                    terminal = value
+                    ready.fulfill()
+                }
+            }
+        let web = coordinator.makeWebView()
+        defer { coordinator.teardown() }
+        await fulfillment(of: [ready, loaded], timeout: 15)
+        XCTAssertEqual(terminal, .ready)
+        guard terminal == .ready else { return }
+        let snapshot = try await controller.requestSnapshot(timeoutNanoseconds: 5_000_000_000)
+        let expected = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(Self.completeStandardEnvelope.utf8)) as? NSDictionary)
+        let actual = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(snapshot.contentJSON.utf8)) as? NSDictionary)
+        XCTAssertEqual(actual, expected, "The real editor bundle must keep display resolution out of the saved document")
+        let source = CardEditingDraft(title: nil, content: "Regular body", contentJSON: Self.completeStandardEnvelope, tags: [], isPublic: false)
+        let projected = CardEditingDraft(title: nil, content: snapshot.fallbackMarkdown, contentJSON: snapshot.contentJSON, tags: [], isPublic: false)
+        XCTAssertTrue(projected.isCommitEquivalent(to: source))
+        let imageStateJSON = try await evaluateJavaScriptString(
+            #"JSON.stringify({src: document.querySelector('[data-content-type="image"] img')?.getAttribute('src')})"#,
+            in: web)
+        let imageState = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(imageStateJSON.utf8)) as? [String: Any])
+        XCTAssertEqual(imageState["src"] as? String, preview)
+    }
+
     func testCompleteStandardCardSnapshotPreservesMediaReferenceAndDisplayURL() async throws {
         let terminal = expectation(description: "complete Card reaches terminal availability")
         var terminalAvailability: BlockNoteEditorAvailability?
@@ -137,7 +177,7 @@ final class BlockNoteMergeRuntimeTests: XCTestCase {
             contentJSON: Self.committedMergeEnvelope,
             fallbackMarkdown: "Merged body"
         )
-        XCTAssertEqual(document.profile, .mergeArtifact)
+        XCTAssertEqual(document.profile, .standard)
         let coordinator = BlockNoteEditorCoordinator(
             document: document,
             editable: true,
