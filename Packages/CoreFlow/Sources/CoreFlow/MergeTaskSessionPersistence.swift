@@ -80,6 +80,19 @@ public final class MergeTaskSessionPersistence: MergeSessionPersisting {
         }
     }
 
+    public func discardRejectedCreate(actorID: String, request: MergeCreateRequest) -> MergeSessionSnapshot? {
+        guard actorID == self.actorID else { return nil }
+        store.update(actorID: actorID) { collection in
+            guard let pending = collection.pendingCreations[operationID],
+                  pending.snapshot.jobID == nil,
+                  pending.snapshot.createRequest == request else { return }
+            collection.pendingCreations[operationID] = nil
+            // A rejected replacement does not revoke the previously accepted job.
+            currentJobID = pending.replacesJobID ?? currentJobID
+        }
+        return snapshot(actorID: actorID)
+    }
+
     public func remove(actorID: String) {
         guard actorID == self.actorID else { return }
 

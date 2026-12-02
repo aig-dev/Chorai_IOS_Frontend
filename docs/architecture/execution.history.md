@@ -1,5 +1,11 @@
 # Execution boundary history
 
+## 2026-12-02 — Explicit image Merge rejection and retained task recovery
+
+First release closes image inputs at the server because production media acceptance is unavailable. The client discards only the exact rejected pending create, restores an existing replaced task and offers a clear way back. Unknown creation outcomes keep their prior recovery behavior. Review reproduced and fixed accidental removal of a confirmed predecessor. The view's state identifier now belongs to its heading, preserving the Choose notes button identifier.
+
+68 selected CoreFlow tests, two simulator UI flows, and Local/Production builds passed. The first UI run retained its failed button lookup; the final run waits for the explanation to disappear and returns to actual selection. No concurrency setting or ordinary editor contract changed. See the [qualification and limits](../qa/2026-12-02-merge-image-admission.md).
+
 ## 2026-11-29 — Preserve ordinary image edits and read-only display
 
 The native adapter had persisted resolved display URLs and initialization defaults, creating a body write when opening an image note. Its inferred Merge profile also discarded sparse-envelope caption/width edits and retained old media authority after replacement. Ordinary notes now explicitly use standard projection, preserving original display metadata until a real edit; the dedicated Merge codec boundary is unchanged. Expected red tests, the 81/120 package results, initial 2/3/0 UI failure, corrected 5/0/0 UI run, both simulator builds and their tool diagnostics remain in the [bounded record](../qa/2026-11-29-image-edit-projection.md). Existing user files and all 28 prior simulator states were preserved. This does not close real deployment, multi-image HTTPS or privacy gates.

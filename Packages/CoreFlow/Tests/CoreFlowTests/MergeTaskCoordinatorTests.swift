@@ -1888,6 +1888,52 @@ final class MergeTaskCoordinatorTests: XCTestCase {
         )
     }
 
+    func testImageRejectedReplacementPreservesConfirmedTaskAcrossReactivation() async {
+        let fixture = makeCoordinatorFixture(keys: ["image-replacement"], collection: restoredCollection([("job_old", .failed, 100)]))
+        fixture.coordinator.activate(actorID: "actor_1")
+        await waitForMergeCoordinator { fixture.coordinator.summary(jobID: "job_old")?.visualState == .failed }
+        let original = fixture.persistence.collection(actorID: "actor_1").tasks["job_old"]
+        await fixture.service.enqueueCreate(.failure(.validation(code: "MERGE_IMAGE_INPUTS_UNAVAILABLE")))
+        fixture.coordinator.retryFailed(jobID: "job_old")
+        await waitForMergeStore {
+            fixture.coordinator.session(jobID: "job_old")?.phase == .paused(.validation(code: "MERGE_IMAGE_INPUTS_UNAVAILABLE"))
+        }
+        let retained = fixture.persistence.collection(actorID: "actor_1")
+        XCTAssertEqual(retained.tasks["job_old"], original)
+        XCTAssertTrue(retained.pendingCreations.isEmpty)
+        XCTAssertEqual(fixture.coordinator.session(jobID: "job_old")?.activeSnapshot, original?.snapshot)
+        fixture.coordinator.deactivate()
+        fixture.coordinator.activate(actorID: "actor_1")
+        await waitForMergeCoordinator { fixture.coordinator.summary(jobID: "job_old")?.visualState == .failed }
+        XCTAssertEqual(fixture.persistence.collection(actorID: "actor_1").tasks["job_old"], original)
+        let calls = await fixture.service.createCalls
+        XCTAssertEqual(calls.count, 1)
+    }
+
+    func testAbandonAfterImageRejectionDoesNotRecoverAPhantomTask() async {
+        let fixture = makeCoordinatorFixture(keys: ["rejected-image"])
+        fixture.coordinator.activate(actorID: "actor_1")
+        await fixture.service.enqueueCapabilities(.success([makeMergeCapability()]))
+        await fixture.service.enqueueCreate(.failure(.validation(code: "MERGE_IMAGE_INPUTS_UNAVAILABLE")))
+        let draft = fixture.coordinator.makeDraft(anchor: makeMergeSource("image-anchor"))
+        draft.store.start()
+        await waitForMergeStore { draft.store.phase == .selection }
+        draft.store.toggleSelection(makeMergeSource("text-companion"))
+        draft.store.create()
+        await waitForMergeStore { draft.store.phase == .paused(.validation(code: "MERGE_IMAGE_INPUTS_UNAVAILABLE")) }
+        fixture.coordinator.abandon(draft)
+        let collection = fixture.persistence.collection(actorID: "actor_1")
+        XCTAssertTrue(collection.pendingCreations.isEmpty)
+        XCTAssertTrue(collection.tasks.isEmpty)
+        XCTAssertTrue(fixture.coordinator.summaries.isEmpty)
+        fixture.coordinator.deactivate()
+        fixture.coordinator.activate(actorID: "actor_1")
+        await Task.yield()
+        let calls = await fixture.service.createCalls
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertTrue(fixture.coordinator.summaries.isEmpty)
+    }
+
     func testAbandonRevokesOnlyExactCurrentUnadoptedDraft() async {
         let fixture = makeCoordinatorFixture(keys: ["create-adopted"])
         fixture.coordinator.activate(actorID: "actor_1")

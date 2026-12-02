@@ -88,6 +88,55 @@ final class MergeSessionStoreCreateTests: XCTestCase {
         XCTAssertEqual(calls[1].idempotencyKey, "create-stable")
     }
 
+    func testImageInputRejectionClearsUnacceptedRequestAndAllowsNewSelection() async {
+        let service = MockCoreMergeService()
+        let persistence = InMemoryMergeSessionPersistence()
+        await service.enqueueCapabilities(.success([makeMergeCapability()]))
+        await service.enqueueCapabilities(.success([makeMergeCapability()]))
+        await service.enqueueCreate(.failure(.validation(code: "MERGE_IMAGE_INPUTS_UNAVAILABLE")))
+        await service.enqueueCreate(.success(makeMergeJob(status: .artifactReady, artifactID: "artifact_1")))
+        await service.enqueueArtifact(.success(makeMergeArtifact()))
+        let store = makeStore(service: service, persistence: persistence, keys: ["rejected-image", "new-text-selection"])
+        store.start()
+        await waitForMergeStore { store.phase == .selection }
+        store.toggleSelection(makeMergeSource("ast_image"))
+        store.create()
+        await waitForMergeStore { store.phase == .paused(.validation(code: "MERGE_IMAGE_INPUTS_UNAVAILABLE")) }
+
+        XCTAssertNil(store.job)
+        XCTAssertNil(store.activeSnapshot)
+        XCTAssertNil(persistence.snapshot(actorID: "actor_1"))
+        XCTAssertEqual(store.selectedSources.map(\.assetID), ["ast_anchor", "ast_image"])
+        XCTAssertFalse(store.canCancelCanonicalJob)
+        // The UI's Choose notes action must not replay a definitively rejected create.
+        store.retry()
+        await waitForMergeStore { store.phase == .selection }
+        let callsBeforeSelection = await service.createCalls
+        XCTAssertEqual(callsBeforeSelection.count, 1)
+        store.toggleSelection(makeMergeSource("ast_image"))
+        store.toggleSelection(makeMergeSource("ast_text"))
+        store.create()
+        await waitForMergeStore { store.phase == .ready }
+        let calls = await service.createCalls
+        XCTAssertEqual(calls.map(\.idempotencyKey), ["rejected-image", "new-text-selection"])
+        XCTAssertEqual(calls[1].sources.map(\.assetID), ["ast_anchor", "ast_text"])
+    }
+
+    func testUnrecognizedValidationRetainsPendingCreateForRecovery() async {
+        let service = MockCoreMergeService()
+        let persistence = InMemoryMergeSessionPersistence()
+        await service.enqueueCapabilities(.success([makeMergeCapability()]))
+        await service.enqueueCreate(.failure(.validation(code: "UNKNOWN_REJECTION")))
+        let store = makeStore(service: service, persistence: persistence)
+        store.start()
+        await waitForMergeStore { store.phase == .selection }
+        store.toggleSelection(makeMergeSource("ast_companion"))
+        store.create()
+        await waitForMergeStore { store.phase == .paused(.validation(code: "UNKNOWN_REJECTION")) }
+        XCTAssertNotNil(store.activeSnapshot)
+        XCTAssertEqual(persistence.snapshot(actorID: "actor_1"), store.activeSnapshot)
+    }
+
     func testUnavailableCapabilitiesDoNotExposeCreate() async {
         let service = MockCoreMergeService()
         await service.enqueueCapabilities(

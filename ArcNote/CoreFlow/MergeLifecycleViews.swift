@@ -698,6 +698,8 @@ private struct MergeLifecycleView: View {
             } else {
                 quietState(label: "Cancelling", identifier: "merge.phase.cancelling")
             }
+        case .paused(.validation(code: "MERGE_IMAGE_INPUTS_UNAVAILABLE")):
+            imageInputsUnavailableContent
         case .paused:
             recoverableContent(label: "Paused", identifier: "merge.phase.paused")
         case .failed:
@@ -730,7 +732,7 @@ private struct MergeLifecycleView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Bring a few\nideas together.")
                         .font(.system(.largeTitle, design: .serif).weight(.medium))
-                    Text("Choose from your notes and collections. Your original notes remain intact.")
+                    Text("Choose text-only notes from your notes and collections. Your originals remain intact.")
                         .font(.subheadline)
                         .foregroundStyle(ChoraiTheme.secondaryInk)
                 }
@@ -883,6 +885,38 @@ private struct MergeLifecycleView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .topLeading) {
             automationText(label, identifier: identifier)
+        }
+    }
+
+    private var imageInputsUnavailableContent: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Text("Choose text-only notes")
+                .font(.headline)
+                .accessibilityIdentifier("merge.phase.image-inputs-unavailable")
+            Text("Image Merge is not available yet. Go back to change your starting note, or choose different sources.")
+                .font(.subheadline)
+                .foregroundStyle(ChoraiTheme.secondaryInk)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+            Spacer()
+            MergeLifecycleAction(
+                systemImage: nil,
+                assetImage: nil,
+                title: store.activeSnapshot == nil ? "Choose notes" : "Back",
+                isFilled: true,
+                accessibilityLabel: store.activeSnapshot == nil ? "Choose notes" : "Back",
+                accessibilityIdentifier: store.activeSnapshot == nil ? "merge.choose-notes" : "merge.image-inputs.back"
+            ) {
+                if store.activeSnapshot == nil {
+                    store.retry()
+                } else {
+                    onBack()
+                }
+            }
+            .disabled(store.isOperationInFlight)
+            .adaptiveContentGutter()
+            .padding(.bottom, 20)
         }
     }
 
@@ -1684,7 +1718,10 @@ private actor MergeArtifactFixtureService: CoreMergeServing {
     }
 
     func createJob(_ request: MergeCreateRequest) async throws -> MergeJob {
-        try await job(id: initialArtifact.jobID)
+        if behavior.createRejectsImageInputs {
+            throw CoreMergeError.validation(code: "MERGE_IMAGE_INPUTS_UNAVAILABLE")
+        }
+        return try await job(id: initialArtifact.jobID)
     }
 
     func job(id: String) async throws -> MergeJob {
@@ -1809,6 +1846,7 @@ private actor MergeArtifactFixtureService: CoreMergeServing {
 }
 
 private struct MergeArtifactFixtureBehavior: Sendable {
+    let createRejectsImageInputs: Bool
     let includesLossyPassthrough: Bool
     let saveFailsOnceWithTimeout: Bool
     let saveConflictsOnceWithRemoteLatest: Bool
@@ -1821,6 +1859,9 @@ private struct MergeArtifactFixtureBehavior: Sendable {
     static var current: Self {
         let environment = ProcessInfo.processInfo.environment
         return Self(
+            createRejectsImageInputs: environment[
+                "CHORAI_UI_TEST_MERGE_REJECT_IMAGE_INPUTS"
+            ] == "1",
             includesLossyPassthrough: environment[
                 "CHORAI_UI_TEST_MERGE_LOSSY_PASSTHROUGH"
             ] == "1",

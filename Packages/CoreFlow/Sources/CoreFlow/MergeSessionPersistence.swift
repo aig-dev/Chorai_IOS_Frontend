@@ -100,7 +100,21 @@ public protocol MergeSessionPersisting {
     func snapshot(actorID: String) -> MergeSessionSnapshot?
     func save(_ snapshot: MergeSessionSnapshot)
     func remove(actorID: String)
+    func discardRejectedCreate(actorID: String, request: MergeCreateRequest) -> MergeSessionSnapshot?
     func resumeMetadata(actorID: String) -> MergeResumeMetadata?
+}
+
+public extension MergeSessionPersisting {
+    /// Only an explicit server rejection can release a pending creation.
+    /// Return any retained confirmed session without deleting its receipt.
+    func discardRejectedCreate(actorID: String, request: MergeCreateRequest) -> MergeSessionSnapshot? {
+        let current = snapshot(actorID: actorID)
+        guard current?.jobID == nil, current?.createRequest == request else {
+            return current
+        }
+        remove(actorID: actorID)
+        return nil
+    }
 }
 
 public extension Notification.Name {

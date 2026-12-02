@@ -33,6 +33,29 @@ final class MergeTaskSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(value.tasks["job_1"]?.operationID, "op_1")
     }
 
+    func testRejectingExactPendingReplacementRestoresOldReceiptAndPreservesSibling() {
+        let collections = InMemoryMergeTaskCollectionStore(actorID: "actor_1")
+        let first = MergeTaskSessionPersistence(actorID: "actor_1", operationID: "op_1", store: collections)
+        let second = MergeTaskSessionPersistence(actorID: "actor_1", operationID: "op_2", store: collections)
+        let old = makeMergeSnapshot(jobID: "job_old", status: .failed, createKey: "old")
+        let pending = makeMergeSnapshot(jobID: nil, createKey: "replacement")
+        first.save(old)
+        first.save(pending)
+        second.save(makeMergeSnapshot(jobID: nil, createKey: "sibling"))
+        let before = collections.collection(actorID: "actor_1")
+        // Simulate restoring the pending operation before its create response.
+        let restored = MergeTaskSessionPersistence(actorID: "actor_1", operationID: "op_1", store: collections)
+        XCTAssertNil(restored.discardRejectedCreate(actorID: "actor_other", request: pending.createRequest))
+        XCTAssertEqual(restored.discardRejectedCreate(actorID: "actor_1", request: old.createRequest), pending)
+        XCTAssertEqual(collections.collection(actorID: "actor_1"), before)
+        XCTAssertEqual(restored.discardRejectedCreate(actorID: "actor_1", request: pending.createRequest), old)
+        let after = collections.collection(actorID: "actor_1")
+        XCTAssertNil(after.pendingCreations["op_1"])
+        XCTAssertEqual(after.pendingCreations["op_2"], before.pendingCreations["op_2"])
+        XCTAssertEqual(after.tasks, before.tasks)
+        XCTAssertEqual(restored.resumeMetadata(actorID: "actor_1")?.jobID, "job_old")
+    }
+
     func testScopedRemoveLeavesSiblingTask() {
         let collections = InMemoryMergeTaskCollectionStore(actorID: "actor_1")
         let first = MergeTaskSessionPersistence(

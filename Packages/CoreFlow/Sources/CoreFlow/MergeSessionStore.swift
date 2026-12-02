@@ -707,8 +707,22 @@ public final class MergeSessionStore: ObservableObject {
             await driveLifecycle(from: created)
         } catch {
             guard shouldAcceptAsyncResult else { return }
+            let mapped = coreError(from: error)
+            if mapped == .validation(code: "MERGE_IMAGE_INPUTS_UNAVAILABLE"),
+               job == nil,
+               let current = snapshot,
+               current.jobID == nil,
+               current.createRequest == request {
+                // This response proves that no job was accepted. Keeping its
+                // pending request would revive it when leaving or reopening.
+                if let retained = persistence.discardRejectedCreate(actorID: actorID, request: request) {
+                    restore(retained)
+                } else {
+                    snapshot = nil
+                }
+            }
             notFoundResource = nil
-            phase = .paused(coreError(from: error))
+            phase = .paused(mapped)
         }
     }
 

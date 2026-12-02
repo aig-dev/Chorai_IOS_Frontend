@@ -627,6 +627,25 @@ final class ArcNoteUITests: XCTestCase {
         captureVisual("fidelity-merge-created-result")
     }
 
+    func testMergeImageInputRejectionShowsExplanationAndReturnsToSelection() {
+        app.launchArguments.append("--ui-test-merge-fidelity")
+        app.launchEnvironment["CHORAI_UI_TEST_MERGE_REJECT_IMAGE_INPUTS"] = "1"
+        app.launch()
+        waitForButton("merge.card.merge-fidelity-candidate").tap()
+        waitForButton("merge.action").tap()
+        XCTAssertTrue(waitFor("merge.phase.image-inputs-unavailable").exists)
+        XCTAssertTrue(app.staticTexts["Choose text-only notes"].exists)
+        XCTAssertFalse(app.buttons["merge.retry"].exists)
+        XCTAssertTrue(waitForButton("merge.back").isEnabled)
+        captureVisual("merge-image-input-rejected")
+        waitForButton("merge.choose-notes").tap()
+        XCTAssertTrue(waitFor("merge.anchor.card").exists)
+        XCTAssertTrue(waitForButton("merge.card.merge-fidelity-candidate").exists)
+        waitForMissing("merge.phase.image-inputs-unavailable")
+        XCTAssertTrue(waitForButton("merge.action").isEnabled)
+        captureVisual("merge-image-input-reselected")
+    }
+
     func testMergeTaskRailShowsCountAndNumberedStatesWithoutText() {
         app.launchArguments.append("--ui-test-merge-task-rail")
         app.launch()

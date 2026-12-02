@@ -1,5 +1,7 @@
 # iOS execution boundaries
 
+2026-12-02: new image-input Merge requests receive a specific rejection. Only the matching pending creation is discarded; a rejected replacement restores its already confirmed task. Fresh selections can return to choosing notes or leave. Unknown responses retain their original request. See the [bounded first-release gate](../qa/2026-12-02-merge-image-admission.md); ordinary note image editing and text Merge remain available.
+
 2026-11-29: ordinary notes keep their stored image URLs and missing defaults when the editor only prepares a display. Existing cards always use the standard projection so caption, width and replacement edits survive sparse envelopes; dedicated Merge drafts retain their explicit restricted profile. The [bounded image-edit regression](../qa/2026-11-29-image-edit-projection.md) passed 81 editor tests, 120 selected CoreFlow checks, five UI flows and both simulator builds. The previously archived device candidate predates this correction.
 
 2026-11-29: signup requests focus after its native page appearance instead of a fixed delay, keeping Continue above the keyboard after Change email or Back. The auth fixture uses the production welcome navigation; obsolete signup referral fixtures are retired while authenticated referral recovery remains covered. The current [bounded account-entry gate](../qa/2026-11-29-auth-fixture-gate.md) passed 54 package/source checks and 21 UI cases.
