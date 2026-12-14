@@ -7,6 +7,29 @@ import os
 
 @MainActor
 final class NetworkResponseExecutionTests: XCTestCase {
+    func testMergeJobNetworkAdapterPreservesRecoveryCodes() async throws {
+        for (status, code) in [("PLANNED", "TEXT_RESULT_UNCONFIRMED"), ("FAILED", "AI_PROCESSING_DENIED")] {
+            let started = expectation(description: "Merge state read")
+            let fixture = HTTPFixture(onStart: { started.fulfill() })
+            let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+            network.setAuthToken("synthetic-merge-token")
+            let service = NetworkCoreMergeService(network: network)
+            let request = Task { try await service.job(id: "original-job") }
+            await fulfillment(of: [started], timeout: 4)
+            let payload: [String: Any] = ["schemaVersion": "merge_job.v1", "jobId": "original-job", "status": status,
+                "route": "text_fusion", "surpriseKind": "none", "artifactId": "", "errorCode": code]
+            let bytes = try JSONSerialization.data(withJSONObject: payload)
+            fixture.respond(String(decoding: bytes, as: UTF8.self))
+            let job = try await request.value
+            XCTAssertEqual(job.jobID, "original-job")
+            XCTAssertEqual(job.errorCode, code)
+            XCTAssertEqual(job.status.serverValue, status)
+            XCTAssertEqual(fixture.count, 1)
+            XCTAssertEqual(fixture.request(at: 0).httpMethod, "GET")
+            XCTAssertEqual(fixture.request(at: 0).url?.path, "/api/merge/jobs/original-job")
+        }
+    }
+
     func testChatRetryPreservesWireIdentityAndDecodesReceipt() async throws {
         let starts = (0..<2).map { expectation(description: "Chat send \($0)") }
         let next = OSAllocatedUnfairLock(initialState: 0)

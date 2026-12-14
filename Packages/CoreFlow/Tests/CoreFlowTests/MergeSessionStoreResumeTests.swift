@@ -313,6 +313,60 @@ final class MergeSessionStoreResumeTests: XCTestCase {
         await sleeper.resumeNext()
     }
 
+    func testUnconfirmedTextResultReopensTheOriginalJobWithoutAnotherCreation() async throws {
+        let service = MockCoreMergeService()
+        let persistence = InMemoryMergeSessionPersistence()
+        let original = makeMergeSnapshot(jobID: "job_1", status: .planned)
+        persistence.seed(original)
+        await service.enqueueJob(.success(makeMergeJob(status: .planned, errorCode: "TEXT_RESULT_UNCONFIRMED")))
+        let sleeper = ControlledMergeSleeper()
+        let store = makeStore(service: service, persistence: persistence, sleeper: sleeper)
+        store.start()
+        await waitForPendingSleep(sleeper)
+        let encoded = try JSONEncoder().encode(try XCTUnwrap(store.activeSnapshot))
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(saved["lastErrorCode"] as? String, "TEXT_RESULT_UNCONFIRMED")
+        XCTAssertEqual(store.activeSnapshot?.createRequest, original.createRequest)
+        store.suspend(reason: nil)
+        await sleeper.resumeNext()
+
+        await service.enqueueJob(.success(makeMergeJob(status: .artifactReady, artifactID: "artifact_1")))
+        await service.enqueueArtifact(.success(makeMergeArtifact()))
+        let restored = makeStore(service: service, persistence: persistence)
+        restored.start()
+        await waitForMergeStore { restored.phase == .ready }
+        let creates = await service.createCalls
+        let jobs = await service.jobCalls
+        XCTAssertTrue(creates.isEmpty)
+        XCTAssertEqual(jobs, ["job_1", "job_1"])
+        let final = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(try XCTUnwrap(restored.activeSnapshot))) as? [String: Any])
+        XCTAssertNil(final["lastErrorCode"])
+        XCTAssertEqual(restored.activeSnapshot?.createRequest, original.createRequest)
+    }
+
+    func testWithdrawnProcessingPersistsAndRetryCannotCreateAReplacement() async throws {
+        let service = MockCoreMergeService()
+        let persistence = InMemoryMergeSessionPersistence()
+        let original = makeMergeSnapshot(jobID: "job_1", status: .planned)
+        persistence.seed(original)
+        await service.enqueueJob(.success(makeMergeJob(status: .failed, errorCode: "AI_PROCESSING_DENIED")))
+        let store = makeStore(service: service, persistence: persistence)
+        store.start()
+        await waitForMergeStore { store.phase == .failed(.server(code: "AI_PROCESSING_DENIED")) && !store.isOperationInFlight }
+        store.suspend(reason: nil)
+        let restored = makeStore(service: service, persistence: persistence)
+        restored.start()
+        XCTAssertEqual(restored.phase, .failed(.server(code: "AI_PROCESSING_DENIED")))
+        await service.enqueueCreate(.failure(.offline))
+        restored.retry()
+        restored.retryGeneration()
+        for _ in 0..<30 { await Task.yield() }
+        let creates = await service.createCalls
+        XCTAssertTrue(creates.isEmpty)
+        XCTAssertEqual(restored.activeSnapshot?.createRequest, original.createRequest)
+        XCTAssertEqual(restored.activeSnapshot?.jobID, "job_1")
+    }
+
     private func makeStore(
         service: MockCoreMergeService,
         persistence: InMemoryMergeSessionPersistence,

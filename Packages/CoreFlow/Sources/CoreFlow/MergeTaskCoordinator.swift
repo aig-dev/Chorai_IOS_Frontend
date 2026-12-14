@@ -586,6 +586,7 @@ public final class MergeTaskCoordinator: ObservableObject {
            snapshot.jobID?.nonEmpty == nil {
             return .pendingCreation
         }
+        if store.isProcessingDenied { return .removeOnly }
         if store.activeSnapshot?.lastStatus == .failed {
             return .replacement
         }
@@ -758,7 +759,7 @@ public final class MergeTaskCoordinator: ObservableObject {
             if shouldObserveEvents, operationID == prioritizedOperationID {
                 observeEvents(jobID: jobID, store: runtime.store)
             }
-            guard let visualState = visualState(for: runtime.store.phase) else {
+            guard let visualState = runtime.store.isAwaitingOriginalResult ? MergeTaskVisualState.recovering : visualState(for: runtime.store.phase) else {
                 continue
             }
             visibleByOperationID[operationID] = MergeTaskSummary(

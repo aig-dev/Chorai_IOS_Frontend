@@ -11,6 +11,7 @@ public struct MergeSessionSnapshot: Codable, Equatable, Sendable {
     public var selectedCapability: String?
     public var jobID: String?
     public var lastStatus: MergeJobStatus?
+    public var lastErrorCode: String?
     public var artifactID: String?
     public var commitRequest: MergeCommitRequest?
     public var committedAssetID: String?
@@ -28,7 +29,8 @@ public struct MergeSessionSnapshot: Codable, Equatable, Sendable {
         artifactID: String?,
         commitRequest: MergeCommitRequest?,
         committedAssetID: String?,
-        artifactDraft: MergeArtifactDraftSnapshot? = nil
+        artifactDraft: MergeArtifactDraftSnapshot? = nil,
+        lastErrorCode: String? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.actorID = actorID
@@ -38,6 +40,7 @@ public struct MergeSessionSnapshot: Codable, Equatable, Sendable {
         self.selectedCapability = selectedCapability
         self.jobID = jobID
         self.lastStatus = lastStatus
+        self.lastErrorCode = lastErrorCode
         self.artifactID = artifactID
         self.commitRequest = commitRequest
         self.committedAssetID = committedAssetID

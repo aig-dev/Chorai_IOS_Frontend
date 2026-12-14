@@ -1,5 +1,7 @@
 # iOS execution boundaries
 
+2026-12-14: Merge preserves public job recovery codes through the real network adapter and the existing actor-scoped snapshot. An unconfirmed original result stays on the original job; processing denial persists as stopped and cannot become replacement generation. Task actions, lifecycle copy and CoreFlow guards share that boundary. [Bounded recovery qualification](../qa/2026-12-14-merge-client-recovery.md) covers 154 CoreFlow, 32 hosted and four UI tests plus Debug/Debug-Production/Release builds; provider receipt and complete source-authority closure remain separate.
+
 2026-12-02: new image-input Merge requests receive a specific rejection. Only the matching pending creation is discarded; a rejected replacement restores its already confirmed task. Fresh selections can return to choosing notes or leave. Unknown responses retain their original request. See the [bounded first-release gate](../qa/2026-12-02-merge-image-admission.md); ordinary note image editing and text Merge remain available.
 
 2026-11-29: ordinary notes keep their stored image URLs and missing defaults when the editor only prepares a display. Existing cards always use the standard projection so caption, width and replacement edits survive sparse envelopes; dedicated Merge drafts retain their explicit restricted profile. The [bounded image-edit regression](../qa/2026-11-29-image-edit-projection.md) passed 81 editor tests, 120 selected CoreFlow checks, five UI flows and both simulator builds. The previously archived device candidate predates this correction.

@@ -684,6 +684,8 @@ private struct MergeLifecycleView: View {
             quietState(label: "Checking", identifier: "merge.phase.checking")
         case .creating:
             quietState(label: "Weaving", identifier: "merge.phase.creating")
+        case .weaving where store.isAwaitingOriginalResult:
+            quietState(label: "Confirming result", identifier: "merge.phase.result-unconfirmed")
         case .weaving:
             quietState(label: "Weaving", identifier: "merge.phase.weaving")
         case .loadingArtifact:
@@ -700,8 +702,12 @@ private struct MergeLifecycleView: View {
             }
         case .paused(.validation(code: "MERGE_IMAGE_INPUTS_UNAVAILABLE")):
             imageInputsUnavailableContent
+        case .paused where store.isAwaitingOriginalResult:
+            recoverableContent(label: "Confirming result", identifier: "merge.phase.result-unconfirmed")
         case .paused:
             recoverableContent(label: "Paused", identifier: "merge.phase.paused")
+        case .failed where store.isProcessingDenied:
+            recoverableContent(label: "Merge stopped", identifier: "merge.phase.processing-denied")
         case .failed:
             recoverableContent(label: "Couldn’t weave", identifier: "merge.phase.failed")
         case .cancelled:
@@ -852,6 +858,16 @@ private struct MergeLifecycleView: View {
         .background { ChoraiBackground() }
     }
 
+    private var mergeStatusDetail: String? {
+        if store.isAwaitingOriginalResult {
+            return "We’re checking the original result. Keep this task; checking again won’t start another Merge."
+        }
+        if store.isProcessingDenied {
+            return "AI permission changed for you or a source author. This Merge has stopped. Review permissions before starting a new Merge."
+        }
+        return nil
+    }
+
     private func quietState(
         label: String,
         identifier: String
@@ -865,6 +881,14 @@ private struct MergeLifecycleView: View {
             Text(label)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(ChoraiTheme.secondaryInk)
+            if let detail = mergeStatusDetail {
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(ChoraiTheme.secondaryInk)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                    .accessibilityIdentifier("merge.status.explanation")
+            }
             Spacer()
 
             if store.canCancelCanonicalJob {
@@ -933,6 +957,14 @@ private struct MergeLifecycleView: View {
             Text(label)
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(ChoraiTheme.secondaryInk)
+            if let detail = mergeStatusDetail {
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(ChoraiTheme.secondaryInk)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                    .accessibilityIdentifier("merge.status.explanation")
+            }
             Spacer()
 
             HStack(spacing: 16) {
@@ -960,12 +992,13 @@ private struct MergeLifecycleView: View {
                     }
                 }
 
-                if canRetryFailure {
+                if canRetryFailure && !store.isProcessingDenied {
                     MergeLifecycleAction(
                         systemImage: nil,
-                        assetImage: "menu_merge",
+                        assetImage: store.isAwaitingOriginalResult ? nil : "menu_merge",
+                        title: store.isAwaitingOriginalResult ? "Check again" : nil,
                         isFilled: true,
-                        accessibilityLabel: "Retry Merge",
+                        accessibilityLabel: store.isAwaitingOriginalResult ? "Check original Merge" : "Retry Merge",
                         accessibilityIdentifier: "merge.retry"
                     ) {
                         if let onRetryFailure {
@@ -1727,14 +1760,14 @@ private actor MergeArtifactFixtureService: CoreMergeServing {
     func job(id: String) async throws -> MergeJob {
         return MergeJob(
             jobID: id,
-            status: .artifactReady,
+            status: behavior.recoveryCode == "AI_PROCESSING_DENIED" ? .failed : (behavior.recoveryCode == "TEXT_RESULT_UNCONFIRMED" ? .planned : .artifactReady),
             capability: "structured_text",
             selectedCapability: "structured_text",
             planScore: nil,
             artifactID: initialArtifact.artifactID,
             latestCommit: nil,
             failureStage: nil,
-            errorCode: nil,
+            errorCode: behavior.recoveryCode,
             failureReason: nil
         )
     }
@@ -1847,6 +1880,7 @@ private actor MergeArtifactFixtureService: CoreMergeServing {
 
 private struct MergeArtifactFixtureBehavior: Sendable {
     let createRejectsImageInputs: Bool
+    let recoveryCode: String?
     let includesLossyPassthrough: Bool
     let saveFailsOnceWithTimeout: Bool
     let saveConflictsOnceWithRemoteLatest: Bool
@@ -1862,6 +1896,7 @@ private struct MergeArtifactFixtureBehavior: Sendable {
             createRejectsImageInputs: environment[
                 "CHORAI_UI_TEST_MERGE_REJECT_IMAGE_INPUTS"
             ] == "1",
+            recoveryCode: environment["CHORAI_UI_TEST_MERGE_RECOVERY_CODE"],
             includesLossyPassthrough: environment[
                 "CHORAI_UI_TEST_MERGE_LOSSY_PASSTHROUGH"
             ] == "1",

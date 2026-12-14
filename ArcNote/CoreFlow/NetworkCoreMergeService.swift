@@ -188,7 +188,7 @@ struct NetworkCoreMergeService: CoreMergeServing, Sendable {
             artifactID: response.artifactId.isEmpty ? nil : response.artifactId,
             latestCommit: nil,
             failureStage: nil,
-            errorCode: nil,
+            errorCode: response.errorCode,
             failureReason: nil
         )
     }

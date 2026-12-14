@@ -1498,6 +1498,22 @@ final class MergeTaskCoordinatorTests: XCTestCase {
         )
     }
 
+    func testProcessingDeniedTaskOffersRemovalAndCannotStartReplacement() async {
+        var collection = restoredCollection([("job_1", .failed, 100)])
+        collection.tasks["job_1"]?.snapshot.lastErrorCode = "AI_PROCESSING_DENIED"
+        let fixture = makeCoordinatorFixture(keys: ["unused"], collection: collection)
+        fixture.coordinator.activate(actorID: "actor_1")
+        await waitForMergeCoordinator { fixture.coordinator.summary(jobID: "job_1")?.visualState == .failed }
+        XCTAssertEqual(fixture.coordinator.failureActions(jobID: "job_1"), [.remove])
+        fixture.coordinator.retryFailed(jobID: "job_1")
+        fixture.coordinator.setNetworkAvailable(false)
+        fixture.coordinator.setNetworkAvailable(true)
+        for _ in 0..<20 { await Task.yield() }
+        let calls = await fixture.service.createCalls
+        XCTAssertTrue(calls.isEmpty)
+        XCTAssertEqual(fixture.persistence.collection(actorID: "actor_1").tasks["job_1"]?.snapshot.lastErrorCode, "AI_PROCESSING_DENIED")
+    }
+
     func testCanonicalFailedTaskDoesNotReplaceOnApplicationRecoveryUntilExplicitRetry() async {
         let fixture = makeCoordinatorFixture(
             keys: ["replacement-key"],

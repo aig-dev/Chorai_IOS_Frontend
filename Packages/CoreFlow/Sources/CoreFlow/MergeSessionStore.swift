@@ -160,6 +160,14 @@ public final class MergeSessionStore: ObservableObject {
         self.maxPollAttempts = max(0, maxPollAttempts)
     }
 
+    public var isAwaitingOriginalResult: Bool {
+        snapshot?.lastStatus == .planned && snapshot?.lastErrorCode == "TEXT_RESULT_UNCONFIRMED"
+    }
+
+    public var isProcessingDenied: Bool {
+        snapshot?.lastStatus == .failed && snapshot?.lastErrorCode == "AI_PROCESSING_DENIED"
+    }
+
     public func start() {
         guard canRunRemoteWork, !hasStarted else { return }
         hasStarted = true
@@ -172,7 +180,7 @@ public final class MergeSessionStore: ObservableObject {
                 return
             }
             if restored.lastStatus == .failed {
-                phase = .failed(.server(code: nil))
+                phase = .failed(.server(code: restored.lastErrorCode))
                 return
             }
             if let jobID = restored.jobID {
@@ -257,7 +265,7 @@ public final class MergeSessionStore: ObservableObject {
     }
 
     public func retry() {
-        guard canRunRemoteWork, !isOperationInFlight else { return }
+        guard canRunRemoteWork, !isOperationInFlight, !isProcessingDenied else { return }
         notFoundResource = nil
 
         guard let snapshot else {
@@ -490,6 +498,7 @@ public final class MergeSessionStore: ObservableObject {
     }
 
     public func retryGeneration() {
+        guard !isProcessingDenied else { return }
         let canReplaceMissingJob: Bool
         if case .paused(.notFound) = phase,
            notFoundResource == .jobStatus {
@@ -1674,6 +1683,10 @@ public final class MergeSessionStore: ObservableObject {
         guard var value = snapshot else { return }
         value.jobID = current.jobID
         value.lastStatus = current.status
+        // Retain only recognized recovery states, never arbitrary server text.
+        value.lastErrorCode = (current.status == .planned && current.errorCode == "TEXT_RESULT_UNCONFIRMED")
+            || (current.status == .failed && current.errorCode == "AI_PROCESSING_DENIED")
+            ? current.errorCode : nil
         value.selectedCapability = current.selectedCapability
         value.artifactID = current.artifactID ?? value.artifactID
         snapshot = value

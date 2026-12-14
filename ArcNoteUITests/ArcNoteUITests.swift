@@ -627,6 +627,32 @@ final class ArcNoteUITests: XCTestCase {
         captureVisual("fidelity-merge-created-result")
     }
 
+    func testMergeUnconfirmedResultExplainsOriginalTask() {
+        app.launchArguments.append("--ui-test-merge-fidelity")
+        app.launchEnvironment["CHORAI_UI_TEST_MERGE_RECOVERY_CODE"] = "TEXT_RESULT_UNCONFIRMED"
+        app.launch()
+        waitForButton("merge.card.merge-fidelity-candidate").tap()
+        waitForButton("merge.action").tap()
+        XCTAssertTrue(waitFor("merge.phase.result-unconfirmed").exists)
+        XCTAssertTrue(waitFor("merge.status.explanation").label.contains("original result"))
+        XCTAssertFalse(app.buttons["merge.action"].exists)
+        XCTAssertFalse(app.buttons["merge.artifact.accept"].exists)
+        captureVisual("merge-original-result-unconfirmed")
+    }
+
+    func testMergeWithdrawnPermissionStopsAndOffersNoRegeneration() {
+        app.launchArguments.append("--ui-test-merge-fidelity")
+        app.launchEnvironment["CHORAI_UI_TEST_MERGE_RECOVERY_CODE"] = "AI_PROCESSING_DENIED"
+        app.launch()
+        waitForButton("merge.card.merge-fidelity-candidate").tap()
+        waitForButton("merge.action").tap()
+        XCTAssertTrue(waitFor("merge.phase.processing-denied").exists)
+        XCTAssertTrue(waitFor("merge.status.explanation").label.contains("permission changed"))
+        XCTAssertFalse(app.buttons["merge.retry"].exists)
+        XCTAssertTrue(waitForButton("merge.back").isEnabled)
+        captureVisual("merge-processing-denied")
+    }
+
     func testMergeImageInputRejectionShowsExplanationAndReturnsToSelection() {
         app.launchArguments.append("--ui-test-merge-fidelity")
         app.launchEnvironment["CHORAI_UI_TEST_MERGE_REJECT_IMAGE_INPUTS"] = "1"

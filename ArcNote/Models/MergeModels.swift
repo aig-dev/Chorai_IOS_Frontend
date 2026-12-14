@@ -27,6 +27,7 @@ struct MergeJobResponse: Codable {
     let route: String
     let surpriseKind: String
     let artifactId: String
+    let errorCode: String?
 }
 
 typealias MergeBlockNodeDTO = CoreFlow.MergeBlockNodeDTO

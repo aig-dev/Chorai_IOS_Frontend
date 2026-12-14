@@ -67,6 +67,19 @@ final class MergeSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(restored?.committedAssetID, "ast_committed")
     }
 
+    func testReopeningPersistenceRetainsOriginalJobRecoveryCodes() {
+        for (status, code) in [(MergeJobStatus.planned, "TEXT_RESULT_UNCONFIRMED"), (.failed, "AI_PROCESSING_DENIED")] {
+            var value = snapshot(actorID: "actor_a", anchorID: "ast_anchor")
+            value.jobID = "original-job"
+            value.lastStatus = status
+            value.lastErrorCode = code
+            makeStore().save(value)
+            let reopened = makeStore().snapshot(actorID: "actor_a")
+            XCTAssertEqual(reopened, value)
+            XCTAssertNil(makeStore().snapshot(actorID: "actor_other"))
+        }
+    }
+
     func testVersionOneSnapshotWithoutDraftMigratesToCurrentCleanSnapshot() throws {
         let keyPrefix = "merge.test"
         let store = UserDefaultsMergeSessionStore(
