@@ -171,6 +171,67 @@ final class SparkSessionStoreLifecycleTests: XCTestCase {
         XCTAssertEqual(harness.store.phase, .failed("Spark is unavailable right now."))
     }
 
+    func testStoppedChildRetainsParentAndOnlyExplicitRetryUsesANewKey() async throws {
+        let harness = makeHarness()
+        await loadRoot(harness, resultCount: 3)
+        _ = harness.service.enqueueMore()
+        harness.store.advance()
+        let child = harness.service.enqueueTrigger()
+        harness.store.sparkCurrentDeeper()
+        let first = try XCTUnwrap(harness.service.triggerCalls.last)
+        child.send(completion: .failure(.processingStopped))
+        await settle()
+
+        XCTAssertNil(harness.persistence.lastSaved?.pendingTrigger)
+        XCTAssertEqual(harness.persistence.lastSaved?.nodes.map(\.activityID), ["act_root"])
+        XCTAssertEqual(harness.persistence.lastSaved?.nodes.first?.visibleIndex, 1)
+        XCTAssertEqual(harness.store.currentResult?.id, first.sourceAssetID)
+        XCTAssertEqual(harness.store.activeActivityID, "act_root")
+        XCTAssertEqual(harness.store.phase, .failed("Spark stopped. Retry to start a new Spark."))
+        XCTAssertEqual(harness.service.triggerCalls.count, 2)
+
+        _ = harness.service.enqueueTrigger()
+        harness.store.retryTrigger()
+        let fresh = try XCTUnwrap(harness.service.triggerCalls.last)
+        XCTAssertEqual(harness.service.triggerCalls.count, 3)
+        XCTAssertEqual(fresh.sourceAssetID, first.sourceAssetID)
+        XCTAssertEqual(fresh.parentActivityID, "act_root")
+        XCTAssertNotEqual(fresh.requestKey, first.requestKey)
+        XCTAssertEqual(harness.persistence.lastSaved?.pendingTrigger?.requestKey, fresh.requestKey)
+    }
+
+    func testStoppedChildDuringRelaunchPreservesParentPositionAndReopensByGet() async {
+        let harness = makeHarness()
+        await loadRoot(harness, resultCount: 3)
+        _ = harness.service.enqueueMore()
+        harness.store.advance()
+        _ = harness.service.enqueueTrigger()
+        harness.store.sparkCurrentDeeper()
+        let service = MockCoreSparkService()
+        let trigger = service.enqueueTrigger()
+        let reopened = SparkSessionStore(actorID: "act_user", rootSourceAssetID: "ast_root",
+            service: service, persistence: harness.persistence)
+        reopened.start()
+        XCTAssertEqual(service.triggerCalls, Array(harness.service.triggerCalls.suffix(1)))
+        trigger.send(completion: .failure(.processingStopped))
+        await settle()
+        XCTAssertNil(harness.persistence.lastSaved?.pendingTrigger)
+        XCTAssertEqual(harness.persistence.lastSaved?.nodes.first?.visibleIndex, 1)
+        XCTAssertEqual(harness.persistence.lastSaved?.activeActivityID, "act_root")
+        XCTAssertEqual(service.triggerCalls.count, 1)
+
+        let parent = service.enqueueActivityResults()
+        _ = service.enqueueCard()
+        reopened.retryTrigger()
+        XCTAssertEqual(service.requestedActivityIDs, ["act_root"])
+        parent.send(page(activity: "act_root", parent: nil, root: "act_root", depth: 0, source: "ast_root"))
+        parent.send(completion: .finished)
+        await settle()
+        XCTAssertEqual(reopened.currentResult?.id, "ast_result_keyword")
+        XCTAssertEqual(reopened.phase, .loaded)
+        XCTAssertEqual(service.triggerCalls.count, 1)
+    }
+
     func testRootTriggerFailureRetainsPendingIdentity() async {
         let harness = makeHarness()
         let cardSubject = harness.service.enqueueCard()

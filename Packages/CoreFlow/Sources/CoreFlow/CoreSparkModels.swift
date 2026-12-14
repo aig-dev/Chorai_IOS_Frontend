@@ -116,6 +116,7 @@ public enum SparkResultOrdering {
 public enum CoreSparkError: Error, Equatable, Sendable {
     case unauthorized
     case forbidden
+    case processingStopped
     case notFound
     case insufficientCredit
     case maximumDepth
@@ -215,6 +216,8 @@ public struct SparkSessionSnapshot: Codable, Equatable, Sendable {
     public var activeActivityID: String?
     public var pendingTrigger: PendingSparkTrigger?
     public var didShowUpwardCue: Bool
+    /// A stopped root must survive reopening even though it has no active or pending operation.
+    public let rootProcessingStopped: Bool?
 
     public init(
         actorID: String,
@@ -222,7 +225,8 @@ public struct SparkSessionSnapshot: Codable, Equatable, Sendable {
         nodes: [SparkChainNode],
         activeActivityID: String?,
         pendingTrigger: PendingSparkTrigger?,
-        didShowUpwardCue: Bool
+        didShowUpwardCue: Bool,
+        rootProcessingStopped: Bool? = nil
     ) {
         self.actorID = actorID
         self.rootSourceAssetID = rootSourceAssetID
@@ -230,6 +234,7 @@ public struct SparkSessionSnapshot: Codable, Equatable, Sendable {
         self.activeActivityID = activeActivityID
         self.pendingTrigger = pendingTrigger
         self.didShowUpwardCue = didShowUpwardCue
+        self.rootProcessingStopped = rootProcessingStopped
     }
 }
 

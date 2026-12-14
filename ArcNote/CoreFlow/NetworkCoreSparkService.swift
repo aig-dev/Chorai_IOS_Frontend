@@ -68,7 +68,12 @@ struct NetworkCoreSparkService: @MainActor CoreSparkServing {
             requestKey: requestKey,
             admission: isCurrentSession
         )
-        .mapError(Self.mapNetworkError)
+        .mapError { error -> CoreSparkError in
+            if case .api(403, let code, _, nil) = error, code == APIErrorPayload.sparkProcessingStoppedCode {
+                return .processingStopped
+            }
+            return Self.mapNetworkError(error)
+        }
         .flatMap { response -> AnyPublisher<SparkActivityPage, CoreSparkError> in
             guard response.success, let run = response.data,
                   run.activityId.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) != nil,

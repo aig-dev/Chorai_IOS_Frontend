@@ -53,6 +53,23 @@ final class AuthenticationErrorsTests: XCTestCase {
         XCTAssertEqual(payload.message, "account is disabled")
     }
 
+    func testStoppedSparkRequiresAnExplicitNestedFailureCode() {
+        let stopped = "SPARK_PROCESSING_STOPPED"
+        func code(_ body: String) -> String? {
+            APIErrorPayload.decode(from: Data(body.utf8), statusCode: 403)?.code
+        }
+        XCTAssertEqual(code(#"{"success":false,"error":{"code":"SPARK_PROCESSING_STOPPED"}}"#), stopped)
+        for ambiguous in [
+            #"{"success":false,"code":"SPARK_PROCESSING_STOPPED"}"#,
+            #"{"success":false,"error":{"error_code":"SPARK_PROCESSING_STOPPED"}}"#,
+            #"{"success":false,"error":{"code":" SPARK_PROCESSING_STOPPED "}}"#,
+            #"{"success":true,"error":{"code":"SPARK_PROCESSING_STOPPED"}}"#,
+            #"{"success":false,"error":{"code":"SPARK_PROCESSING_STOPPED","context":{"reason":"spark_commit_unknown","activity_id":"act_x"}}}"#
+        ] {
+            XCTAssertNotEqual(code(ambiguous), stopped)
+        }
+    }
+
     func testAPIErrorPayloadDoesNotMisclassifySuccessfulAuthentication() {
         let data = Data(
             #"{"success":true,"message":"Login successful","data":{"token":"token-1"}}"#.utf8

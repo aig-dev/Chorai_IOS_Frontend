@@ -32,6 +32,8 @@ public struct SparkExecutionOutcome: Codable, Equatable, Sendable {
 }
 
 public struct APIErrorPayload: Equatable, Sendable {
+    public static let sparkProcessingStoppedCode = "SPARK_PROCESSING_STOPPED"
+
     public let code: String?
     public let message: String?
     public let sparkOutcome: SparkExecutionOutcome?
@@ -59,6 +61,12 @@ public struct APIErrorPayload: Equatable, Sendable {
             envelope.code,
             envelope.errorCode
         )
+        // Only the canonical failure envelope can retire an uncommitted Spark.
+        // Legacy aliases, normalized strings and conflicting outcomes cannot.
+        if statusCode == 403, code == sparkProcessingStoppedCode,
+           envelope.success != false || envelope.error?.code != code || envelope.error?.hasContext == true {
+            return nil
+        }
         let message = firstNonEmpty(
             envelope.error?.message,
             envelope.message
@@ -109,6 +117,7 @@ private struct APIErrorBody: Decodable {
     let errorCode: String?
     let message: String?
     let sparkOutcome: SparkExecutionOutcome?
+    let hasContext: Bool
 
     enum CodingKeys: String, CodingKey {
         case code
@@ -122,6 +131,7 @@ private struct APIErrorBody: Decodable {
         code = try? container.decode(String.self, forKey: .code)
         errorCode = try? container.decode(String.self, forKey: .errorCode)
         message = try? container.decode(String.self, forKey: .message)
+        hasContext = container.contains(.sparkOutcome)
         sparkOutcome = try? container.decode(SparkExecutionOutcome.self, forKey: .sparkOutcome)
     }
 }

@@ -81,8 +81,14 @@ public final class UserDefaultsSparkSessionStore: SparkSessionPersisting {
             value.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) != nil
         }
         guard identity(value.actorID), identity(value.rootSourceAssetID), value.nodes.count <= 256,
-              value.activeActivityID != nil || value.pendingTrigger != nil,
               Set(value.nodes.map(\.activityID)).count == value.nodes.count else {
+            throw SparkSessionPersistenceError.invalidRecord
+        }
+        if value.rootProcessingStopped == true {
+            guard value.nodes.isEmpty, value.activeActivityID == nil, value.pendingTrigger == nil else {
+                throw SparkSessionPersistenceError.invalidRecord
+            }
+        } else if value.activeActivityID == nil && value.pendingTrigger == nil {
             throw SparkSessionPersistenceError.invalidRecord
         }
         for node in value.nodes {

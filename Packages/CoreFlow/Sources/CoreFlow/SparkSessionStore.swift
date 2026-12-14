@@ -56,6 +56,7 @@ public final class SparkSessionStore: ObservableObject {
 
     private var operationToken = 0
     private var pendingTrigger: PendingSparkTrigger?
+    private var rootProcessingStopped = false
     private var snapshotReadFailed = false
     private var snapshotReloadRequired = false
     private var lastFailedSourceCard: FlowCard?
@@ -121,8 +122,15 @@ public final class SparkSessionStore: ObservableObject {
             chain = snapshot.nodes
             activeActivityID = snapshot.activeActivityID
             pendingTrigger = snapshot.pendingTrigger
+            rootProcessingStopped = snapshot.rootProcessingStopped == true
             didShowUpwardCue = snapshot.didShowUpwardCue
+            if rootProcessingStopped {
+                phase = .failed(Self.message(for: .processingStopped))
+                return
+            }
             if let pending = snapshot.pendingTrigger {
+                // Resaving this attempt must not reset its parent's saved position.
+                visibleIndex = chain.first { $0.activityID == activeActivityID }?.visibleIndex ?? 0
                 resumePendingTrigger(pending)
                 return
             }
@@ -355,6 +363,10 @@ public final class SparkSessionStore: ObservableObject {
             resumePendingTrigger(pendingTrigger)
         } else if let activityID = lastFailedReplayActivityID {
             replay(activityID: activityID)
+        } else if case .failed = phase, let parent = activeActivityID,
+                  let source = currentResult?.card, source.id == lastFailedSourceCard?.id {
+            // The old child was conclusively stopped. Only this explicit tap can replace it.
+            beginTrigger(source: source, parentActivityID: parent)
         } else if chain.isEmpty, sourceCard == nil {
             loadRootSource()
         }
@@ -418,6 +430,7 @@ public final class SparkSessionStore: ObservableObject {
 
     private func beginTrigger(source: FlowCard, parentActivityID: String?) {
         guard pendingTrigger == nil else { return }
+        rootProcessingStopped = false
         let pending = PendingSparkTrigger(
             requestKey: UUID(), sourceAssetID: source.id,
             sourcePreview: Self.preview(for: source), parentActivityID: parentActivityID,
@@ -449,8 +462,12 @@ public final class SparkSessionStore: ObservableObject {
             ?? service.trigger(sourceAssetID: pending.sourceAssetID, parentActivityID: pending.parentActivityID, requestKey: pending.requestKey)
         triggerCancellable = publisher.receive(on: DispatchQueue.main).sink(
             receiveCompletion: { [weak self] completion in
-                guard let self, self.isCurrentOperation(token) else { return }
+                guard let self, self.isCurrentOperation(token), !receivedPage else { return }
                 if case .failure(let error) = completion {
+                    if error == .processingStopped, pending.committedActivityID == nil {
+                        self.stopUncommittedTrigger(pending)
+                        return
+                    }
                     if case .resultsUnavailable(let id, let root, let depth) = error {
                         let page = SparkActivityPage(activityID: id, parentActivityID: pending.parentActivityID,
                             rootActivityID: root, chainDepth: depth, sourceAssetID: pending.sourceAssetID, groups: [:], createdAt: nil)
@@ -470,8 +487,9 @@ public final class SparkSessionStore: ObservableObject {
                         retained.attemptActivityID = outcome.activityID
                         if outcome.isCommitted { retained.committedActivityID = outcome.activityID }
                     }
-                    self.restoreAfterTriggerFailure(rollback: rollback, pending: retained, source: source, error: error)
-                } else if !receivedPage {
+                    self.restoreAfterTriggerFailure(rollback: rollback, pending: retained, source: source,
+                        error: error == .processingStopped ? .forbidden : error)
+                } else {
                     self.restoreAfterTriggerFailure(rollback: rollback, pending: pending, source: source, error: .decoding)
                 }
             },
@@ -571,6 +589,28 @@ public final class SparkSessionStore: ObservableObject {
             ? .failed("Spark completed, but its results couldn't load.")
             : results.isEmpty ? .empty : .loaded
         if !persistCurrentState() { lastFailedReplayActivityID = page.activityID }
+    }
+
+    private func stopUncommittedTrigger(_ pending: PendingSparkTrigger) {
+        pendingTrigger = nil
+        lastFailedSourceCard = nil
+        lastFailedReplayActivityID = nil
+        isInteractionLocked = false
+        phase = .failed(Self.message(for: .processingStopped))
+        if let activeActivityID {
+            if activeActivityID == pending.parentActivityID, currentResult?.id == pending.sourceAssetID {
+                lastFailedSourceCard = currentResult?.card
+            } else {
+                // Recovery can run before the parent deck has been loaded.
+                lastFailedReplayActivityID = activeActivityID
+                phase = .failed("Spark stopped. Retry to restore your results.")
+            }
+        } else {
+            // An absent record would make start() issue a new POST on relaunch.
+            sourceCard = nil
+            rootProcessingStopped = true
+        }
+        persistCurrentState()
     }
 
     private func restoreAfterTriggerFailure(
@@ -914,6 +954,7 @@ public final class SparkSessionStore: ObservableObject {
                 !chain.isEmpty
                     || activeActivityID != nil
                     || pendingTrigger != nil
+                    || rootProcessingStopped
             else {
                 try persistence.remove(
                     actorID: actorID,
@@ -938,7 +979,8 @@ public final class SparkSessionStore: ObservableObject {
                     nodes: persistedChain,
                     activeActivityID: activeActivityID,
                     pendingTrigger: pendingTrigger,
-                    didShowUpwardCue: didShowUpwardCue
+                    didShowUpwardCue: didShowUpwardCue,
+                    rootProcessingStopped: rootProcessingStopped ? true : nil
                 )
             )
             return true
@@ -982,6 +1024,8 @@ public final class SparkSessionStore: ObservableObject {
             return "Your session expired."
         case .forbidden:
             return "This card isn't available."
+        case .processingStopped:
+            return "Spark stopped. Retry to start a new Spark."
         case .notFound:
             return "This Spark is no longer available."
         case .insufficientCredit:

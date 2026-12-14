@@ -86,6 +86,85 @@ final class NetworkResponseExecutionTests: XCTestCase {
         await fulfillment(of: [accepted], timeout: 4)
     }
 
+    func testStoppedSparkPostReleasesKeyButRelaunchWaitsForExplicitRetry() async throws {
+        let starts = (0..<3).map { expectation(description: "Spark request \($0)") }
+        let next = OSAllocatedUnfairLock(initialState: 0)
+        let fixture = HTTPFixture(onStart: {
+            let index = next.withLock { value in defer { value += 1 }; return value }
+            if index < starts.count { starts[index].fulfill() }
+        })
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        network.setAuthToken("synthetic-spark-token")
+        let suite = "spark-stopped-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let persistence = UserDefaultsSparkSessionStore(defaults: defaults)
+        let key = UUID()
+        try persistence.save(.init(actorID: "synthetic-actor", rootSourceAssetID: "card", nodes: [],
+            activeActivityID: nil, pendingTrigger: .init(requestKey: key, sourceAssetID: "card",
+                sourcePreview: "Source", parentActivityID: nil, startedAt: Date(), priorActivityID: nil,
+                priorVisibleIndex: 0), didShowUpwardCue: false))
+        let first = SparkSessionStore(actorID: "synthetic-actor", rootSourceAssetID: "card",
+            service: NetworkCoreSparkService(network: network), persistence: persistence)
+        let failed = expectation(description: "Stopped Spark")
+        let observer = first.$phase.filter { if case .failed = $0 { return true }; return false }
+            .prefix(1).sink { _ in failed.fulfill() }
+        defer { observer.cancel() }
+        first.start()
+        await fulfillment(of: [starts[0]], timeout: 4)
+        guard fixture.count == 1 else { return XCTFail("Expected original POST") }
+        XCTAssertEqual(fixture.request().httpMethod, "POST")
+        XCTAssertEqual(fixture.request().value(forHTTPHeaderField: "Idempotency-Key"), key.uuidString.lowercased())
+        fixture.respond(#"{"success":false,"error":{"code":"SPARK_PROCESSING_STOPPED","message":"Stopped"}}"#, status: 403)
+        await fulfillment(of: [failed], timeout: 4)
+        XCTAssertEqual(first.phase, .failed("Spark stopped. Retry to start a new Spark."))
+        let saved = try XCTUnwrap(persistence.snapshot(actorID: "synthetic-actor", rootSourceAssetID: "card"))
+        XCTAssertNil(saved.pendingTrigger)
+
+        let restarted = SparkSessionStore(actorID: "synthetic-actor", rootSourceAssetID: "card",
+            service: NetworkCoreSparkService(network: network), persistence: UserDefaultsSparkSessionStore(defaults: defaults))
+        restarted.start()
+        guard case .failed = restarted.phase else { return XCTFail("Relaunch must wait for the user's next action") }
+        XCTAssertEqual(fixture.count, 1)
+        restarted.retryTrigger()
+        await fulfillment(of: [starts[1]], timeout: 4)
+        guard fixture.count == 2 else { return XCTFail("Missing source refresh") }
+        XCTAssertEqual(fixture.request(at: 1).httpMethod, "GET")
+        fixture.respond(HTTPFixture.detail, at: 1)
+        await fulfillment(of: [starts[2]], timeout: 4)
+        guard fixture.count == 3 else { return XCTFail("Missing new explicit Spark") }
+        let fresh = fixture.request(at: 2)
+        XCTAssertEqual(fresh.httpMethod, "POST")
+        XCTAssertEqual(fresh.url, fixture.request().url)
+        let freshKey = try XCTUnwrap(fresh.value(forHTTPHeaderField: "Idempotency-Key").flatMap(UUID.init(uuidString:)))
+        XCTAssertNotEqual(freshKey, key)
+        XCTAssertEqual(try persistence.snapshot(actorID: "synthetic-actor", rootSourceAssetID: "card")?.pendingTrigger?.requestKey, freshKey)
+        fixture.respond(#"{"success":false,"error":{"code":"FORBIDDEN"}}"#, status: 403, at: 2)
+    }
+
+    func testStoppedSparkCodeDoesNotReleaseAGetOrDifferentHttpStatus() async {
+        for (isRead, status, code) in [(true, 403, "SPARK_PROCESSING_STOPPED"), (false, 503, "SPARK_PROCESSING_STOPPED"),
+                                       (false, 403, "FORBIDDEN"), (false, 403, "spark_processing_stopped")] {
+            let started = expectation(description: "Spark request")
+            let fixture = HTTPFixture(onStart: { started.fulfill() })
+            let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+            network.setAuthToken("synthetic-spark-token")
+            let service = NetworkCoreSparkService(network: network)
+            let response = isRead ? service.activityResults(activityID: "original")
+                : service.trigger(sourceAssetID: "card", parentActivityID: nil, requestKey: UUID())
+            let rejected = expectation(description: "Recoverable Spark rejection")
+            let request = response.sink(receiveCompletion: { completion in
+                defer { rejected.fulfill() }
+                guard case .failure(let error) = completion else { return XCTFail("Expected a rejection") }
+                XCTAssertEqual(error, status == 403 ? .forbidden : .retrievalUnavailable)
+            }, receiveValue: { _ in XCTFail("Unexpected Spark receipt") })
+            defer { request.cancel() }
+            await fulfillment(of: [started], timeout: 4)
+            fixture.respond(#"{"success":false,"error":{"code":"\#(code)"}}"#, status: status)
+            await fulfillment(of: [rejected], timeout: 4)
+        }
+    }
+
     func testCommittedSparkReplyUnavailableRetriesExactActivity() async throws {
         try await assertCommittedSparkRetry(status: 409, reason: "spark_committed_reply_unavailable", code: "CONFLICT")
     }

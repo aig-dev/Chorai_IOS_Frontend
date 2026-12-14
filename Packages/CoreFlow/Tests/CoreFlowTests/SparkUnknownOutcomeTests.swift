@@ -107,8 +107,53 @@ final class SparkUnknownOutcomeTests: XCTestCase {
         }
     }
 
+    func testStoppedLiveRootWaitsForRetryAndRetiredSessionCannotStopItsReplacement() async throws {
+        final class Session { var isCurrent = true }
+        let session = Session(), service = MockCoreSparkService(), persistence = InMemorySparkSessionPersistence()
+        let store = SparkSessionStore(actorID: "act_user", rootSourceAssetID: "ast_root",
+            service: service, persistence: persistence, isCurrentSession: { session.isCurrent })
+        let source = service.enqueueCard(), first = service.enqueueTrigger()
+        store.start(); source.send(card()); source.send(completion: .finished); await settle()
+        let old = try XCTUnwrap(persistence.lastSaved?.pendingTrigger?.requestKey)
+        first.send(completion: .failure(.processingStopped)); await settle()
+        store.start()
+        store.applyFavoriteState(.init(cardID: "unrelated", isFavorited: true, favoriteCount: 1))
+        XCTAssertEqual(persistence.lastSaved?.rootProcessingStopped, true)
+        XCTAssertNil(persistence.lastSaved?.pendingTrigger)
+        XCTAssertEqual(service.requestedCardIDs, ["ast_root"])
+        XCTAssertEqual(service.triggerCalls.count, 1)
+
+        let refreshed = service.enqueueCard(), second = service.enqueueTrigger()
+        store.retryTrigger()
+        refreshed.send(card()); refreshed.send(completion: .finished); await settle()
+        let fresh = try XCTUnwrap(persistence.lastSaved?.pendingTrigger?.requestKey)
+        XCTAssertNotEqual(old, fresh)
+        XCTAssertEqual(service.triggerCalls.last?.requestKey, fresh)
+        session.isCurrent = false
+        second.send(completion: .failure(.processingStopped)); await settle()
+        XCTAssertEqual(persistence.lastSaved?.pendingTrigger?.requestKey, fresh)
+        XCTAssertNil(persistence.lastSaved?.rootProcessingStopped)
+    }
+
+    func testGenericForbiddenKeepsKeyAcrossRestartAndExplicitRetry() async {
+        let (store, service, persistence) = harness()
+        let source = service.enqueueCard(), trigger = service.enqueueTrigger()
+        store.start(); source.send(card()); source.send(completion: .finished); await settle()
+        trigger.send(completion: .failure(.forbidden)); await settle()
+        let replay = service.enqueueTrigger()
+        let reopened = SparkSessionStore(actorID: "act_user", rootSourceAssetID: "ast_root",
+            service: service, persistence: persistence)
+        reopened.start()
+        replay.send(completion: .failure(.forbidden)); await settle()
+        _ = service.enqueueTrigger()
+        reopened.retryTrigger()
+        XCTAssertEqual(service.triggerCalls.count, 3)
+        XCTAssertEqual(Set(service.triggerCalls.map(\.requestKey)).count, 1)
+        XCTAssertEqual(persistence.lastSaved?.pendingTrigger?.requestKey, service.triggerCalls.first?.requestKey)
+    }
+
     func testKnownOutcomeSurvivesReadDenialAndRestartWithoutPosting() async {
-        for error in [CoreSparkError.forbidden, .notFound, .decoding] {
+        for error in [CoreSparkError.forbidden, .notFound, .decoding, .processingStopped] {
             let (store, service, persistence) = harness()
             let source = service.enqueueCard(), trigger = service.enqueueTrigger()
             store.start(); source.send(card()); source.send(completion: .finished)
