@@ -218,9 +218,9 @@ struct DetailView: View {
                                             CardMetadataRelatedRow(
                                                 cardID: note.linkedCardId,
                                                 avatarURL: note.author?.avatar,
-                                                title: note.author?.userName
-                                                    ?? note.title
-                                                    ?? "Related note",
+                                                title: note.linkType == "MERGED" && note.targetAssetId == cardId
+                                                    ? "Source · " + (note.author?.userName ?? note.title ?? "Note")
+                                                    : note.author?.userName ?? note.title ?? "Related note",
                                                 previewHTML: note.content
                                             )
                                         }
@@ -685,8 +685,9 @@ struct DetailView: View {
                 },
                 receiveValue: { response in
                     if response.success {
-                        let allLinks = response.data.outgoingLinks + response.data.incomingLinks
-                        self.relatedNotes = allLinks
+                        let allLinks = response.data.incomingLinks + response.data.outgoingLinks
+                        var seen = Set<String>()
+                        self.relatedNotes = allLinks.filter { seen.insert($0.linkedCardId).inserted }
                     } else {
                         print("关联笔记失败: \(response.message ?? "未知错误")")
                     }

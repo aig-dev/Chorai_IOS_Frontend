@@ -627,6 +627,34 @@ final class ArcNoteUITests: XCTestCase {
         captureVisual("fidelity-merge-created-result")
     }
 
+    func testMergeIdentifiesImageWaitingForEvidence() {
+        app.launchArguments.append("--ui-test-merge-fidelity")
+        app.launchEnvironment["CHORAI_UI_TEST_MERGE_RECOVERY_CODE"] = "MEDIA_UNDERSTANDING_UNAVAILABLE"
+        app.launch()
+        waitForButton("merge.card.merge-fidelity-candidate").tap()
+        waitForButton("merge.action").tap()
+        XCTAssertTrue(waitFor("merge.phase.pending-media").exists)
+        let detail = waitFor("merge.status.explanation").label
+        XCTAssertTrue(detail.contains("source 2"))
+        XCTAssertTrue(detail.contains("item 4"))
+        XCTAssertTrue(detail.contains("text and images"))
+        XCTAssertFalse(app.buttons["merge.artifact.accept"].exists)
+        captureVisual("merge-image-pending")
+    }
+
+    func testMergeUnconfirmedImageChecksOriginalWithoutCreatingAnotherJob() {
+        app.launchArguments.append("--ui-test-merge-fidelity")
+        app.launchEnvironment["CHORAI_UI_TEST_MERGE_RECOVERY_CODE"] = "IMAGE_RESULT_UNCONFIRMED"
+        app.launch()
+        waitForButton("merge.card.merge-fidelity-candidate").tap()
+        waitForButton("merge.action").tap()
+        XCTAssertTrue(waitFor("merge.phase.result-unconfirmed").exists)
+        XCTAssertTrue(waitFor("merge.status.explanation").label.contains("original image"))
+        XCTAssertFalse(app.buttons["merge.action"].exists)
+        XCTAssertFalse(app.buttons["merge.artifact.accept"].exists)
+        captureVisual("merge-image-result-unconfirmed")
+    }
+
     func testMergeUnconfirmedResultExplainsOriginalTask() {
         app.launchArguments.append("--ui-test-merge-fidelity")
         app.launchEnvironment["CHORAI_UI_TEST_MERGE_RECOVERY_CODE"] = "TEXT_RESULT_UNCONFIRMED"
@@ -3878,6 +3906,11 @@ final class ArcNoteUITests: XCTestCase {
         waitFor("signin.email")
         waitFor("signin.password")
         waitFor("signin.submit")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let status = waitForButton("signin.deletion-status")
+        XCTAssertTrue(status.isHittable)
+        XCTAssertGreaterThanOrEqual(status.frame.height, 44)
+        captureVisual("signin-recovery-keyboard")
         XCTAssertFalse(
             app.descendants(matching: .any)["signin.forgot-password"].exists
         )
@@ -4377,6 +4410,356 @@ final class ArcNoteUITests: XCTestCase {
         )
     }
 
+    private struct AccountChatFixture: Decodable {
+        let url: String
+        let actor_id: String
+        let token: String
+        let agent_conversation_id: String
+        let human_conversation_id: String
+        let human_message_id: String
+    }
+
+    private func accountChatFixture() throws -> AccountChatFixture {
+        guard let path = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_ACCOUNT_CHAT"] else {
+            throw XCTSkip("Requires an isolated synthetic account with human and agent conversations")
+        }
+        continueAfterFailure = false
+        let fixture = try JSONDecoder().decode(AccountChatFixture.self,
+            from: Data(contentsOf: URL(fileURLWithPath: path)))
+        guard let url = APIEnvironment.normalizedBaseURL(from: fixture.url), url.host == "127.0.0.1",
+              url.port != nil else { throw XCTSkip("Only a loopback fixture is allowed") }
+        return fixture
+    }
+
+    private func launchAccountChat() throws -> AccountChatFixture {
+        let fixture = try accountChatFixture()
+        app.launchEnvironment = [APIEnvironment.overrideEnvironmentKey: fixture.url,
+            "CHORAI_UI_TEST": "1", "CHORAI_UI_TEST_AUTH_TOKEN": fixture.token, "CHORAI_UI_TEST_ACTOR_ID": fixture.actor_id]
+        app.launch()
+        waitFor("tab.chat", timeout: 30)
+        tap("tab.chat")
+        return fixture
+    }
+
+    private func openAgentAndEnable(_ fixture: AccountChatFixture) {
+        tap("chat.conversation." + fixture.agent_conversation_id)
+        waitFor("chat.detail.loaded")
+        let input = waitFor("chat.message.input")
+        input.tap()
+        input.typeText("iOS phase two")
+        tap("chat.message.send")
+        waitFor("ai.enable")
+        XCTAssertEqual(waitFor("ai.status").label, "AI processing is off")
+        captureVisual("ai-first-disclosure")
+        app.navigationBars.buttons["Cancel"].firstMatch.tap()
+        XCTAssertEqual(input.value as? String, "iOS phase two")
+        tap("chat.message.send")
+        tap("ai.enable")
+        for _ in 0..<8 where !app.buttons["ai.continue"].exists {
+            if app.buttons["ai.refresh"].waitForExistence(timeout: 1) { tap("ai.refresh") }
+        }
+        waitFor("ai.continue")
+        XCTAssertEqual(waitFor("ai.status").label, "AI processing is on")
+        captureVisual("ai-enabled")
+        app.navigationBars.buttons["Cancel"].firstMatch.tap()
+        XCTAssertEqual(input.value as? String, "iOS phase two")
+    }
+
+    private func confirmAccountClear() {
+        waitForEnabledButton("chat.clear").tap()
+        let alert = app.alerts["Clear this chat for me?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        alert.buttons["Cancel"].tap()
+        waitForEnabledButton("chat.clear").tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        captureVisual("chat-clear-review")
+        alert.buttons["Clear for me"].tap()
+        XCTAssertTrue(app.staticTexts["No messages yet"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["chat.clear.retry"].exists)
+        captureVisual("chat-cleared")
+    }
+
+    func testAccountDecisionAndClearWithIsolatedGo() throws {
+        let fixture = try launchAccountChat()
+        defer { app.terminate() }
+        tap("chat.conversation." + fixture.human_conversation_id)
+        waitFor("chat.detail.loaded")
+        let before = "Human history " + UUID().uuidString.prefix(6)
+        let composer = waitFor("chat.message.input")
+        composer.tap()
+        composer.typeText(String(before))
+        tap("chat.message.send")
+        XCTAssertTrue(app.staticTexts[String(before)].firstMatch.waitForExistence(timeout: 10))
+        confirmAccountClear()
+        XCTAssertFalse(app.staticTexts[String(before)].firstMatch.exists)
+        let input = waitFor("chat.message.input")
+        input.tap()
+        input.typeText("Fresh human message")
+        tap("chat.message.send")
+        XCTAssertTrue(app.staticTexts["Fresh human message"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["ai.enable"].exists)
+        app.buttons["Back"].tap()
+        openAgentAndEnable(fixture)
+        tap("chat.message.send")
+        XCTAssertTrue(app.staticTexts["iOS phase two"].firstMatch.waitForExistence(timeout: 15))
+        confirmAccountClear()
+        XCTAssertFalse(app.staticTexts["iOS phase two"].firstMatch.exists)
+        app.terminate()
+        app.launch()
+        openOrdinaryLibrary()
+        tapFirstHittableButton(label: "Open menu")
+        tap("side-menu.settings")
+        tap("settings.ai-processing")
+        tap("ai.disable")
+        for _ in 0..<8 where app.staticTexts["ai.status"].label != "AI processing is off" {
+            tap("ai.refresh")
+        }
+        XCTAssertEqual(waitFor("ai.status").label, "AI processing is off")
+        captureVisual("ai-revoked")
+    }
+
+    func testSparkAndTextMergePreserveSelectionWhenAIIsOff() throws {
+        let fixture = try accountChatFixture()
+        guard fixture.url == UITestAPIConfiguration.baseURL else { throw XCTSkip("Expected the fixture origin") }
+        let first = try createSmokeCard(token: fixture.token, searchToken: "source-" + UUID().uuidString.prefix(6), isPublic: false)
+        defer { deleteSmokeCard(id: first, token: fixture.token) }
+        let second = try createSmokeCard(token: fixture.token, searchToken: "target-" + UUID().uuidString.prefix(6), isPublic: false)
+        defer { deleteSmokeCard(id: second, token: fixture.token) }
+        app.launchArguments.append("--ui-test-open-recommended-detail")
+        app.launchEnvironment = [APIEnvironment.overrideEnvironmentKey: fixture.url,
+            "CHORAI_UI_TEST": "1", "CHORAI_UI_TEST_AUTH_TOKEN": fixture.token,
+            "CHORAI_UI_TEST_ACTOR_ID": fixture.actor_id, "CHORAI_UI_TEST_DETAIL_CARD_ID": first,
+            "CHORAI_UI_TEST_SPARK_SESSION_SCOPE": sparkSessionScope, "CHORAI_UI_TEST_MERGE_SESSION_SCOPE": sparkSessionScope]
+        defer { app.terminate() }
+        for action in ["spark", "merge"] {
+            launchAuthenticatedApp()
+            waitFor("screen.detail.loaded", timeout: 30)
+            let menu = app.navigationBars["Note"].buttons.matching(identifier: "detail.menu.open").firstMatch
+            XCTAssertTrue(menu.waitForExistence(timeout: 10))
+            menu.tap()
+            waitForButton("popup-menu.item." + action).tap()
+            if action == "merge" {
+                let card = waitFor("merge.card." + second, timeout: 30)
+                card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                waitForAccessibilityValue("merge.card." + second, expected: "selected")
+                tap("merge.action")
+            }
+            waitFor("ai.enable", timeout: 20)
+            XCTAssertEqual(waitFor("ai.status").label, "AI processing is off")
+            captureVisual("ai-off-" + action)
+            app.navigationBars.buttons["Cancel"].firstMatch.tap()
+            if action == "merge" {
+                waitForAccessibilityValue("merge.card." + second, expected: "selected")
+                XCTAssertTrue(waitForButton("merge.action").isEnabled)
+            } else {
+                XCTAssertTrue(app.staticTexts["Review AI processing to continue Spark."].firstMatch.waitForExistence(timeout: 10))
+            }
+            app.terminate()
+        }
+    }
+
+    func testClearOfflineAndLostReceiptReuseOriginalAfterRelaunch() throws {
+        let fixture = try accountChatFixture()
+        let proxy = try OrdinaryGoProxy(upstreamOrigin: fixture.url)
+        let origin = try proxy.start()
+        defer { app.terminate(); proxy.stop() }
+        let conversation = fixture.agent_conversation_id
+        let path = APIEnvironment.clearChatPath(conversation)
+        func attempts() -> [OrdinaryGoProxy.Mutation] { proxy.mutations.filter { $0.path == path } }
+        app.launchEnvironment = [APIEnvironment.overrideEnvironmentKey: origin,
+            "CHORAI_UI_TEST": "1", "CHORAI_UI_TEST_AUTH_TOKEN": fixture.token, "CHORAI_UI_TEST_ACTOR_ID": fixture.actor_id]
+        app.launch()
+        tap("tab.chat")
+        openAgentAndEnable(fixture)
+        tap("chat.message.send")
+        XCTAssertTrue(app.staticTexts["iOS phase two"].firstMatch.waitForExistence(timeout: 10))
+        proxy.setOffline(true)
+        waitForEnabledButton("chat.clear").tap()
+        app.alerts.buttons["Clear for me"].tap()
+        waitFor("chat.clear.retry")
+        XCTAssertTrue(app.staticTexts["iOS phase two"].firstMatch.exists)
+        XCTAssertTrue(try XCTUnwrap(attempts().first).transportFailed)
+        captureVisual("clear-offline")
+        proxy.dropFirstChatClearReceipt(conversation)
+        proxy.setOffline(false)
+        tap("chat.clear.retry")
+        let received = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            proxy.mutations.filter { $0.path == path }.last?.receipt != nil
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [received], timeout: 15), .completed)
+        waitFor("chat.clear.retry")
+        captureVisual("clear-lost-receipt")
+        app.terminate()
+        app.launch()
+        tap("tab.chat")
+        tap("chat.conversation." + conversation)
+        waitFor("chat.clear.retry")
+        let input = waitFor("chat.message.input")
+        input.tap()
+        input.typeText("Later round")
+        tap("chat.message.send")
+        XCTAssertTrue(app.staticTexts["Later round"].firstMatch.waitForExistence(timeout: 15))
+        tap("chat.clear.retry")
+        waitForMissing("chat.clear.retry")
+        XCTAssertTrue(app.staticTexts["Later round"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["iOS phase two"].firstMatch.exists)
+        let recorded = attempts()
+        XCTAssertTrue(OrdinaryGoProxy.sameFrozenRequest(recorded))
+        XCTAssertEqual(recorded.map(\.status), [nil, 200, 200])
+        XCTAssertEqual(recorded.compactMap(\.receipt), [recorded[0].key, recorded[0].key].compactMap { $0 })
+        print("CLEAR_RECOVERY request=\(recorded[0].key ?? "") attempts=\(recorded.count)")
+        captureVisual("clear-retry-new-round")
+    }
+
+    func testCrossDeviceDecisionsAndChat() async throws {
+        guard let address = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_CHAT_PHASE_URL"],
+              let phaseURL = URL(string: address), phaseURL.host == "127.0.0.1",
+              phaseURL.port != nil else { throw XCTSkip("Requires a local browser counterpart") }
+
+        func advance(_ marker: String, waitingFor expected: String) async throws {
+            var request = URLRequest(url: phaseURL)
+            request.httpMethod = "POST"
+            request.setValue("text/plain", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(marker.utf8)
+            _ = try await URLSession.shared.data(for: request)
+            print("ACCOUNT_CHAT_STAGE \(marker)")
+            if expected.isEmpty { return }
+            for _ in 0..<360 {
+                let (data, _) = try await URLSession.shared.data(for: URLRequest(url: phaseURL, cachePolicy: .reloadIgnoringLocalCacheData))
+                if String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == expected { return }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            throw URLError(.timedOut)
+        }
+
+        let fixture = try launchAccountChat()
+        defer { app.terminate() }
+        let agent = "chat.conversation." + fixture.agent_conversation_id
+        let human = "chat.conversation." + fixture.human_conversation_id
+        openAgentAndEnable(fixture)
+        try await advance("iosGranted", waitingFor: "webRevoked")
+        tap("chat.message.send")
+        waitFor("ai.enable")
+        XCTAssertEqual(waitFor("ai.status").label, "AI processing is off")
+        app.navigationBars.buttons["Cancel"].firstMatch.tap()
+        XCTAssertEqual(waitFor("chat.message.input").value as? String, "iOS phase two")
+        captureVisual("web-revoked-draft-kept")
+        try await advance("iosBlocked", waitingFor: "webEnabled")
+        tap("chat.message.send")
+        XCTAssertTrue(app.staticTexts["iOS phase two"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["ai.enable"].exists)
+        confirmAccountClear()
+        app.buttons["Back"].tap()
+        try await advance("iosCleared", waitingFor: "webSent")
+        app.terminate()
+        app.launch()
+        tap("tab.chat")
+        XCTAssertTrue(waitFor(agent).label.contains("Web phase two"))
+        tap(agent)
+        XCTAssertTrue(app.staticTexts["Web phase two"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["iOS phase two"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Web phase one"].firstMatch.exists)
+        captureVisual("web-new-round")
+        try await advance("iosSaw", waitingFor: "webCleared")
+        app.buttons["Back"].tap()
+        let clearedPreview = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "No messages yet"), object: waitFor(agent))
+        let clearedResult = await XCTWaiter.fulfillment(of: [clearedPreview], timeout: 10)
+        XCTAssertEqual(clearedResult, .completed)
+        tap(agent)
+        XCTAssertTrue(app.staticTexts["No messages yet"].firstMatch.waitForExistence(timeout: 10))
+        let input = waitFor("chat.message.input")
+        input.tap()
+        input.typeText("iOS phase three")
+        tap("chat.message.send")
+        XCTAssertTrue(app.staticTexts["iOS phase three"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts["Web phase two"].firstMatch.exists)
+        captureVisual("ios-new-round")
+        app.buttons["Back"].tap()
+        tap(human)
+        waitFor("chat.message." + fixture.human_message_id)
+        try await advance("iosSent", waitingFor: "webHumanCleared")
+        app.buttons["Back"].tap()
+        app.terminate()
+        app.launch()
+        tap("tab.chat")
+        XCTAssertTrue(waitFor(human).label.contains("No messages yet"))
+        tap(human)
+        XCTAssertTrue(app.staticTexts["No messages yet"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["chat.message." + fixture.human_message_id].exists)
+        captureVisual("web-cleared-human")
+        try await advance("iosDone", waitingFor: "")
+    }
+
+    func testAccountDeletionFromSettingsAndFreshRecoveryAfterRelaunch() throws {
+        let server = try RecentNotesServer(libraryFixture: .accountDeletion)
+        defer { app.terminate(); server.stop() }
+        let origin = try server.start()
+        try openPrivacyFixture(server, origin: origin)
+        tapFirstHittableButton(label: "Open menu")
+        tap("side-menu.settings")
+        tap("settings.account-privacy")
+        let entry = app.buttons["account-privacy.delete-account"]
+        for _ in 0..<4 where !entry.isHittable { app.swipeUp() }
+        XCTAssertTrue(entry.isHittable)
+        entry.tap()
+
+        func verify() {
+            let identifier = waitFor("deletion.identifier")
+            identifier.tap()
+            identifier.typeText("15500001111")
+            let password = waitFor("deletion.password")
+            password.tap()
+            password.typeText("test")
+            tap("deletion.verify")
+        }
+        verify()
+        tap("deletion.request")
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertEqual(server.deletionRequests, 0)
+        captureVisual("deletion-review")
+        tap("deletion.request")
+        app.alerts.buttons["Request deletion"].tap()
+        XCTAssertEqual(waitFor("deletion.deadline").label, "2026-12-31 01:23:45 UTC")
+        waitForSessionPhase("signed-out", timeout: 10)
+        XCTAssertEqual(server.deletionRequests, 1)
+        XCTAssertFalse(app.buttons["deletion.restore"].exists)
+        captureVisual("deletion-receipt")
+        app.terminate()
+
+        app.launchArguments = ["-chorai_introduction_seen", "YES"]
+        app.launchEnvironment = [APIEnvironment.overrideEnvironmentKey: origin]
+        app.launch()
+        let phone = waitFor("signin.email")
+        phone.tap()
+        phone.typeText("15500001111")
+        let password = waitFor("signin.password")
+        password.tap()
+        password.typeText("test")
+        tap("signin.submit")
+        XCTAssertTrue(waitFor("signin.error").label.contains("Check deletion status"))
+        captureVisual("deletion-login-blocked")
+        XCTAssertEqual(server.restorations, 0)
+        let check = waitForButton("signin.deletion-status")
+        if !check.isHittable { app.swipeUp() }
+        check.tap()
+        verify()
+        XCTAssertEqual(waitFor("deletion.deadline").label, "2026-12-31 01:23:45 UTC")
+        XCTAssertEqual(server.restorations, 0)
+        captureVisual("deletion-recovery")
+        tap("deletion.restore")
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertEqual(server.restorations, 0)
+        tap("deletion.restore")
+        app.alerts.buttons["Restore account"].tap()
+        waitFor("deletion.restored")
+        XCTAssertEqual(server.restorations, 1)
+        captureVisual("deletion-restored")
+        tap("deletion.done")
+        waitFor("signin.email")
+        waitForSessionPhase("signed-out", timeout: 10)
+        XCTAssertFalse(app.tabBars.buttons["Home"].exists)
+    }
+
     func testAccountPrivacyOpensBothLegalDocuments() throws {
         verifyAccountPrivacyLegalDocuments(requirePublishedContent: false)
     }
@@ -4668,7 +5051,7 @@ final class ArcNoteUITests: XCTestCase {
         for _ in 0..<4 where !clearChat.isHittable { app.swipeUp() }
         XCTAssertTrue(clearChat.isHittable)
         clearChat.tap()
-        let clearChatAlert = app.alerts["Clear Chat History?"]
+        let clearChatAlert = app.alerts["Hide on This Device?"]
         XCTAssertTrue(clearChatAlert.waitForExistence(timeout: 5))
         XCTAssertTrue(clearChatAlert.buttons["Hide Previous Messages"].exists)
         clearChatAlert.buttons["Cancel"].tap()
@@ -5001,7 +5384,7 @@ final class ArcNoteUITests: XCTestCase {
 
         tap("chat.fixture.open-clear")
         tap("chora.chat.clear")
-        let alert = app.alerts["Clear Chat History?"]
+        let alert = app.alerts["Hide on This Device?"]
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
         alert.buttons["Hide Previous Messages"].tap()
         app.buttons["Back"].tap()
@@ -5323,7 +5706,7 @@ final class ArcNoteUITests: XCTestCase {
         for _ in 0..<4 where !clear.isHittable { app.swipeUp() }
         XCTAssertTrue(clear.isHittable)
         clear.tap()
-        let alert = app.alerts["Clear Chat History?"]
+        let alert = app.alerts["Hide on This Device?"]
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
         XCTAssertTrue(alert.staticTexts["Previous messages will be hidden on this device. They are not deleted from Chorai."].exists)
         XCTAssertTrue(alert.buttons["Hide Previous Messages"].exists)
@@ -5896,6 +6279,491 @@ final class ArcNoteUITests: XCTestCase {
         evidence.name = "task12-live-sibling-discard-isolation"
         evidence.lifetime = .keepAlways
         add(evidence)
+    }
+
+    private struct MergeJourneyFixture: Decodable {
+        let url: String
+        let token: String
+        let actor_id: String
+        let sources: [String]
+        let four: [String]
+        let reuse_id: String
+    }
+
+    private func imageMergeFixture() throws -> MergeJourneyFixture {
+        guard let path = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_MERGE_IMAGES"] else {
+            throw XCTSkip("Requires synthetic image sources and an isolated API")
+        }
+        let fixture = try JSONDecoder().decode(MergeJourneyFixture.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        guard let url = APIEnvironment.normalizedBaseURL(from: fixture.url), url.host == "127.0.0.1",
+              url.port != nil, fixture.url == UITestAPIConfiguration.baseURL,
+              fixture.sources.count == 2, fixture.four.count == 4 else { throw URLError(.unsupportedURL) }
+        return fixture
+    }
+
+    private func verifyMergeAccountSwitch(fixture: MergeJourneyFixture, job: String, card: String) throws {
+        guard let path = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_MERGE_OTHER"] else { return }
+        struct Other: Decodable { let url: String; let actor_id: String; let token: String }
+        let other = try JSONDecoder().decode(Other.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        guard other.url == fixture.url, other.actor_id != fixture.actor_id else { throw URLError(.unsupportedURL) }
+        app.launchEnvironment["CHORAI_UI_TEST_AUTH_TOKEN"] = other.token
+        app.launchEnvironment["CHORAI_UI_TEST_ACTOR_ID"] = other.actor_id
+        app.launch()
+        openOrdinaryLibrary()
+        XCTAssertFalse(app.buttons["merge.task-rail"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.descendants(matching: .any)["merge.committed-card-id"].exists)
+        let peerCards = try fetchSmokeCards(search: "", token: other.token)
+        XCTAssertTrue(Set(peerCards.map(\.id)).isDisjoint(with: Set(fixture.sources + fixture.four + [card])))
+        let visible = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "card.home.local-note:"))
+        XCTAssertLessThanOrEqual(visible.count, peerCards.count)
+        for row in visible.allElementsBoundByIndex {
+            let texts = row.staticTexts.allElementsBoundByIndex.map(\.label)
+            XCTAssertTrue(peerCards.contains { card in
+                texts.contains { !$0.isEmpty && card.content.contains($0) }
+            })
+        }
+        for endpoint in ["/api/cards/" + card, "/api/merge/jobs/" + job + "/artifact"] {
+            var request = URLRequest(url: try XCTUnwrap(URL(string: other.url + endpoint)))
+            request.setValue("Bearer " + other.token, forHTTPHeaderField: "Authorization")
+            do { _ = try sendRawRequest(request); XCTFail("Synthetic peer read a private resource") }
+            catch { XCTAssertTrue([403, 404].contains((error as NSError).code)) }
+        }
+        captureMergeVisual("account-isolation")
+        app.terminate()
+        app.launchEnvironment["CHORAI_UI_TEST_AUTH_TOKEN"] = fixture.token
+        app.launchEnvironment["CHORAI_UI_TEST_ACTOR_ID"] = fixture.actor_id
+    }
+
+    private func startJourneyMerge(_ fixture: MergeJourneyFixture, through proxy: OrdinaryGoProxy, sources: [String],
+                                 subject: String? = nil, disconnect: Bool = false, textOnly: Bool = false,
+                                 loseCreateReceipt: Bool = false) throws -> String {
+        app.launchArguments.append("--ui-test-open-recommended-detail")
+        app.launchEnvironment = [APIEnvironment.overrideEnvironmentKey: proxy.origin,
+            "CHORAI_UI_TEST": "1", "CHORAI_UI_TEST_AUTH_TOKEN": fixture.token,
+            "CHORAI_UI_TEST_ACTOR_ID": fixture.actor_id, "CHORAI_UI_TEST_DETAIL_CARD_ID": sources[0],
+            "CHORAI_UI_TEST_MERGE_SESSION_SCOPE": sparkSessionScope]
+        app.launch()
+        waitFor("screen.detail.loaded", timeout: 30)
+        let menu = app.navigationBars["Note"].buttons.matching(identifier: "detail.menu.open").firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 15))
+        menu.tap()
+        tap("popup-menu.item.merge")
+        waitForMergeCardsLoaded()
+        let list = app.scrollViews.firstMatch
+        for id in sources.dropFirst() {
+            let card = app.buttons["merge.card." + id]
+            // XCUI can consider the row hittable behind the bottom action bar.
+            let viewport = app.frame.inset(by: UIEdgeInsets(top: 130, left: 30, bottom: textOnly ? 146 : 250, right: 30))
+            var visible = CGRect.zero
+            for attempt in 0..<16 {
+                if card.exists {
+                    visible = card.frame.intersection(viewport)
+                    if visible.height > 60 { break }
+                }
+                if (card.exists && card.frame.maxY < 190) || (!card.exists && attempt >= 9) {
+                    list.swipeDown()
+                } else { list.swipeUp() }
+            }
+            XCTAssertGreaterThan(visible.height, 60)
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: visible.midX, dy: visible.midY)).tap()
+            captureMergeVisual("selected-\(id)")
+            waitForAccessibilityValue("merge.card." + id, expected: "selected", timeout: 4)
+        }
+        var order = sources
+        if let subject {
+            let action = waitForButton("merge.subject." + subject)
+            if subject != sources.first { action.tap() }
+            order = [subject] + sources.filter { $0 != subject }
+            XCTAssertTrue(action.label.hasPrefix("1 · Subject"))
+            for (index, id) in order.enumerated() {
+                XCTAssertTrue(waitForButton("merge.subject." + id).label.hasPrefix("\(index + 1) ·"))
+            }
+            captureMergeVisual("source-order-\(subject)")
+        }
+        if disconnect { proxy.interruptReadyMerge() }
+        if loseCreateReceipt { proxy.dropNextMergeReceipt() }
+        tap("merge.action")
+        if loseCreateReceipt {
+            // Adoption into the task rail waits for an acknowledged job identity.
+            waitForEnabled(waitForButton("merge.retry", timeout: 30)).tap()
+        }
+        _ = waitForExactlyOneMergeTaskRail(timeout: 30)
+        XCTAssertEqual(proxy.mergeSourceIDs, order)
+        XCTAssertEqual(proxy.mutations.filter { $0.path == "/api/merge/jobs" }.count, loseCreateReceipt ? 2 : 1)
+        if disconnect {
+            let deadline = Date().addingTimeInterval(60)
+            while proxy.interruptedMergeID == nil, Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            }
+            XCTAssertNotNil(proxy.interruptedMergeID)
+            app.terminate()
+            proxy.setOffline(false)
+            app.launchArguments.removeAll { $0 == "--ui-test-open-recommended-detail" }
+            try verifyMergeAccountSwitch(fixture: fixture, job: try XCTUnwrap(proxy.interruptedMergeID), card: sources[0])
+            app.launch()
+            openOrdinaryLibrary()
+        }
+        waitForExactlyOneMergeTaskRail(timeout: 30).tap()
+        waitForMergeArtifactReady(timeout: 70, maxRetries: 0)
+        let jobID = mergeAnchorValue("merge.job.id")
+        if disconnect {
+            XCTAssertEqual(jobID, proxy.interruptedMergeID)
+            XCTAssertTrue(waitFor("merge.image.recovered").exists)
+        }
+        if textOnly { return jobID }
+        let path = "/api/merge/jobs/" + jobID + "/artifact/media/"
+        let deadline = Date().addingTimeInterval(25)
+        while !proxy.mediaReads.contains(where: { $0.path.hasPrefix(path + "med_mgv1_") && $0.authorized && $0.status == 200 }),
+              Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+        XCTAssertTrue(proxy.mediaReads.contains { $0.path.hasPrefix(path + "med_mgv1_") && $0.authorized && $0.status == 200 })
+        XCTAssertTrue(waitForEnabled(waitForButton("merge.artifact.accept")).isEnabled)
+        captureMergeVisual("opened-\(jobID)")
+        return jobID
+    }
+
+    private func commitImageMerge(_ fixture: MergeJourneyFixture, through proxy: OrdinaryGoProxy,
+                                  jobID: String, marker: String? = nil) throws {
+        let artifact = try fetchSmokeMergeArtifact(jobID: jobID, token: fixture.token)
+        let images = artifact.document.blocks.compactMap { $0.props?.mediaRef }
+        let main = try XCTUnwrap(images.first)
+        XCTAssertTrue(main.hasPrefix("med_mgv1_"))
+        let path = "/api/merge/jobs/" + jobID
+        let preview = try XCTUnwrap(proxy.mediaReads.last(where: { $0.path == path + "/artifact/media/" + main && $0.status == 200 })?.digest)
+        waitForEnabled(waitForButton("merge.artifact.accept")).tap()
+        let deadline = Date().addingTimeInterval(60)
+        while proxy.committedMergeID == nil,
+              !proxy.mutations.contains(where: { $0.path == path + "/commit" && ($0.status ?? 0) >= 400 }),
+              Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        let asset = try XCTUnwrap(proxy.committedMergeID, "Commit status \((proxy.mutations.last { $0.path == path + "/commit" })?.status ?? 0)")
+        print("Image Merge committed job=\(jobID) asset=\(asset)")
+        _ = waitFor("merge.committed-card-id", timeout: 45)
+        XCTAssertTrue(waitFor("screen.home.content", timeout: 20).exists)
+        XCTAssertEqual(mergeAnchorValue("merge.committed-card-id"), asset)
+        XCTAssertEqual(try fetchSmokeMergeJob(jobID: jobID, token: fixture.token).status, "COMMITTED")
+        let card = try fetchSmokeCard(id: asset, token: fixture.token, sync: true)
+        let raw = try XCTUnwrap(card.contentJSON)
+        let body = try JSONDecoder().decode(SmokeBlockNoteDocument.self, from: Data(raw.utf8))
+        XCTAssertEqual(body.blocks.compactMap { $0.props?.mediaRef }, images)
+        XCTAssertEqual(card.tags, artifact.presentation.tags)
+        if let marker { XCTAssertTrue(raw.contains(marker)) }
+        let media = try XCTUnwrap(URL(string: fixture.url + APIEnvironment.mediaContentPath(main) + "?asset_id=" + asset))
+        var request = URLRequest(url: media)
+        request.setValue("Bearer " + fixture.token, forHTTPHeaderField: "Authorization")
+        let digest = Data(SHA256.hash(data: try sendRawRequest(request)))
+        XCTAssertEqual(digest, preview)
+        XCTAssertEqual(proxy.mutations.filter { $0.path == "/api/merge/jobs" }.count, 1)
+        XCTAssertEqual(proxy.mutations.filter { $0.path == path + "/commit" && (200..<300).contains($0.status ?? 0) }.count, 1)
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        let receipt = "job=\(jobID) asset=\(asset) v=\(artifact.latestRevision) image=\(hex) inlineOriginals=\(images.count - 1)"
+        print("Image Merge receipt \(receipt)")
+        let attachment = XCTAttachment(string: receipt)
+        attachment.name = "Image Merge receipt"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        captureMergeVisual("library-\(asset)")
+        if ProcessInfo.processInfo.environment["CHORAI_UI_TEST_MERGE_OTHER"] != nil {
+            app.terminate()
+            try verifyMergeAccountSwitch(fixture: fixture, job: jobID, card: asset)
+        }
+    }
+
+
+    private func communityFixture() throws -> MergeJourneyFixture {
+        guard let path = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_COMMUNITY_MERGE"] else {
+            throw XCTSkip("Requires the isolated community Merge fixture")
+        }
+        let fixture = try JSONDecoder().decode(MergeJourneyFixture.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        guard let url = APIEnvironment.normalizedBaseURL(from: fixture.url),
+              url.host == "127.0.0.1", url.port != nil, fixture.url == UITestAPIConfiguration.baseURL,
+              fixture.sources.count == 2, Set(fixture.sources).count == 2 else { throw URLError(.unsupportedURL) }
+        return fixture
+    }
+
+    func testCommunityMergeCanReturnToUncollectedNoteWithoutWriting() throws {
+        let fixture = try communityFixture()
+        let source = fixture.sources[0]
+        let proxy = try OrdinaryGoProxy()
+        _ = try proxy.start()
+        defer { app.terminate(); proxy.stop() }
+        app.launchArguments.append("--ui-test-open-recommended-detail")
+        app.launchEnvironment = [APIEnvironment.overrideEnvironmentKey: proxy.origin, "CHORAI_UI_TEST": "1",
+            "CHORAI_UI_TEST_AUTH_TOKEN": fixture.token, "CHORAI_UI_TEST_ACTOR_ID": fixture.actor_id,
+            "CHORAI_UI_TEST_DETAIL_CARD_ID": source, "CHORAI_UI_TEST_MERGE_SESSION_SCOPE": sparkSessionScope]
+        app.launch()
+        waitFor("screen.detail.loaded", timeout: 30)
+        waitForAccessibilityValue("detail.favorite." + source, expected: "false")
+        waitForAccessibilityValue("detail.like." + source, expected: "false")
+        app.navigationBars["Note"].buttons.matching(identifier: "detail.menu.open").firstMatch.tap()
+        tap("popup-menu.item.merge")
+        waitForMergeCardsLoaded()
+        let action = waitForButton("merge.action")
+        XCTAssertEqual(action.label, "Merge 1 card")
+        XCTAssertFalse(action.isEnabled)
+        tap("merge.back")
+        XCTAssertEqual(waitFor("screen.detail.loaded-card-id").label, source)
+        waitForAccessibilityValue("detail.favorite." + source, expected: "false")
+        waitForAccessibilityValue("detail.like." + source, expected: "false")
+        XCTAssertFalse(proxy.mutations.contains { $0.path.contains("/merge/") || $0.path.hasSuffix("/favorites") ||
+            $0.path.hasSuffix("/likes") || $0.path.hasSuffix("/links") })
+    }
+
+    func testCommunityMergeFromUncollectedNote() throws {
+        let fixture = try communityFixture()
+        let proxy = try OrdinaryGoProxy()
+        _ = try proxy.start()
+        defer { app.terminate(); proxy.stop() }
+        let job = try startJourneyMerge(fixture, through: proxy, sources: fixture.sources, textOnly: true)
+        XCTAssertEqual(proxy.mergeSourceIDs, fixture.sources)
+        waitForEnabled(waitForButton("merge.artifact.accept")).tap()
+        _ = waitFor("merge.committed-card-id", timeout: 60)
+        let asset = try XCTUnwrap(proxy.committedMergeID)
+        XCTAssertEqual(mergeAnchorValue("merge.committed-card-id"), asset)
+        XCTAssertEqual(try fetchSmokeMergeJob(jobID: job, token: fixture.token).status, "COMMITTED")
+        XCTAssertEqual(proxy.mutations.filter { $0.path == "/api/merge/jobs/" + job + "/commit" }.count, 1)
+        XCTAssertFalse(proxy.mutations.contains { $0.path.hasSuffix("/favorites") || $0.path.hasSuffix("/likes") || $0.path.hasSuffix("/links") })
+        print("Community Merge job=\(job) asset=\(asset)")
+        captureMergeVisual("community-saved")
+    }
+
+    func testCommunityMergeReusesLostCreateAndCommitAcrossAccountSwitch() throws {
+        let fixture = try communityFixture()
+        guard ProcessInfo.processInfo.environment["CHORAI_UI_TEST_MERGE_OTHER"] != nil else {
+            throw XCTSkip("Requires a second isolated account")
+        }
+        let proxy = try OrdinaryGoProxy()
+        _ = try proxy.start()
+        defer { app.terminate(); proxy.stop() }
+        let job = try startJourneyMerge(fixture, through: proxy, sources: fixture.sources,
+                                        textOnly: true, loseCreateReceipt: true)
+        let path = "/api/merge/jobs"
+        let creates = proxy.mutations.filter { $0.path == path }
+        XCTAssertEqual(creates.map(\.receipt), [job, job])
+        XCTAssertEqual(Set(creates.map(\.digest)).count, 1)
+        XCTAssertEqual(proxy.mergeSourceIDs, fixture.sources)
+
+        // The community source is public. The companion and the draft belong to this account only.
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "--ui-test-open-recommended-detail" }
+        try verifyMergeAccountSwitch(fixture: fixture, job: job, card: fixture.sources[1])
+        app.launch()
+        openOrdinaryLibrary()
+        waitForExactlyOneMergeTaskRail(timeout: 30).tap()
+        waitForMergeArtifactReady(timeout: 40, maxRetries: 0)
+        XCTAssertEqual(mergeAnchorValue("merge.job.id"), job)
+        proxy.dropNextMergeReceipt(jobID: job)
+        waitForEnabled(waitForButton("merge.artifact.accept")).tap()
+        let deadline = Date().addingTimeInterval(45)
+        while proxy.committedMergeID == nil, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        let saved = try XCTUnwrap(proxy.committedMergeID)
+        waitForEnabled(waitForButton("merge.artifact.accept")).tap()
+        _ = waitFor("merge.committed-card-id", timeout: 60)
+        XCTAssertEqual(mergeAnchorValue("merge.committed-card-id"), saved)
+        let commits = proxy.mutations.filter { $0.path == path + "/" + job + "/commit" }
+        XCTAssertEqual(commits.map(\.receipt), [job, job])
+        XCTAssertEqual(commits.map(\.status), [201, 200])
+        XCTAssertEqual(Set(commits.map(\.digest)).count, 1)
+        XCTAssertFalse(proxy.mutations.contains { $0.path.hasSuffix("/favorites") || $0.path.hasSuffix("/likes") || $0.path.hasSuffix("/links") })
+        print("Community recovery \(job) asset=\(saved)")
+    }
+
+    func testCommunityMergeLibraryOpensSource() throws {
+        let fixture = try communityFixture()
+        guard let asset = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_WEB_MERGE_ID"],
+              let source = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_MERGE_ORIGIN"] else {
+            throw XCTSkip("Requires the saved Web asset and permitted source")
+        }
+        let proxy = try OrdinaryGoProxy()
+        _ = try proxy.start()
+        defer { app.terminate(); proxy.stop() }
+        let card = try fetchSmokeCard(id: asset, token: fixture.token, sync: true)
+        let raw = try XCTUnwrap(card.contentJSON)
+        let body = try JSONDecoder().decode(SmokeBlockNoteDocument.self, from: Data(raw.utf8))
+        let text = try XCTUnwrap(body.blocks.first(where: { $0.type == "paragraph" })?.content?.first?.text)
+        app.launchEnvironment = [APIEnvironment.overrideEnvironmentKey: proxy.origin, "CHORAI_UI_TEST": "1",
+            "CHORAI_UI_TEST_AUTH_TOKEN": fixture.token, "CHORAI_UI_TEST_ACTOR_ID": fixture.actor_id,
+            "CHORAI_UI_TEST_MERGE_SESSION_SCOPE": sparkSessionScope]
+        app.launch()
+        openOrdinaryLibrary()
+        let preview = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", String(text.prefix(36)))).firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 40))
+        preview.tap()
+        for line in text.components(separatedBy: .newlines) where !line.isEmpty {
+            assertRenderedEditorParagraph(line)
+        }
+        let disclosure = waitForButton("cardEditorLinksDisclosure", timeout: 30)
+        for _ in 0..<6 where !disclosure.isHittable { app.swipeUp() }
+        disclosure.tap()
+        let origin = waitForButton("cardEditorSource." + source)
+        for _ in 0..<6 where !origin.isHittable { app.swipeUp() }
+        if let hidden = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_HIDDEN_ORIGIN"] {
+            XCTAssertFalse(app.buttons["cardEditorSource." + hidden].exists)
+            let stale = NSPredicate(format: "identifier CONTAINS %@", hidden)
+            XCTAssertFalse(app.descendants(matching: .any).matching(stale).firstMatch.exists)
+        }
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@",
+                                                          "cardEditorRemoveLink." + source)).firstMatch.exists)
+        captureMergeVisual("community-sources")
+        origin.tap()
+        let expected = app.staticTexts.matching(identifier: "screen.detail.loaded-card-id")
+            .matching(NSPredicate(format: "label == %@", source)).firstMatch
+        XCTAssertTrue(expected.waitForExistence(timeout: 20))
+        captureMergeVisual("community-origin")
+    }
+
+    func testImageMergeReopensInterruptedJobAndCommitsOnce() throws {
+        let fixture = try imageMergeFixture()
+        let proxy = try OrdinaryGoProxy()
+        _ = try proxy.start()
+        defer { app.terminate(); proxy.stop() }
+        if let job = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_REOPEN_JOB"],
+           let scope = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_REOPEN_SCOPE"] {
+            app.launchEnvironment = [APIEnvironment.overrideEnvironmentKey: proxy.origin, "CHORAI_UI_TEST": "1",
+                "CHORAI_UI_TEST_AUTH_TOKEN": fixture.token, "CHORAI_UI_TEST_ACTOR_ID": fixture.actor_id,
+                "CHORAI_UI_TEST_MERGE_SESSION_SCOPE": "\(name).\(scope)"]
+            app.launch()
+            openOrdinaryLibrary()
+            // A requested commit replays automatically on this original session.
+            _ = waitFor("merge.committed-card-id", timeout: 60)
+            XCTAssertEqual(mergeAnchorValue("merge.committed-card-id"), proxy.committedMergeID)
+            XCTAssertEqual(try fetchSmokeMergeJob(jobID: job, token: fixture.token).status, "COMMITTED")
+            XCTAssertFalse(proxy.mutations.contains { $0.path == "/api/merge/jobs" })
+            return
+        }
+        let job = try startJourneyMerge(fixture, through: proxy, sources: fixture.sources, disconnect: true)
+        try commitImageMerge(fixture, through: proxy, jobID: job)
+    }
+
+    func testFourImagesKeepChosenSubjectThroughCommit() throws {
+        let fixture = try imageMergeFixture()
+        let index = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_MERGE_WING"] == "1" ? 1 : 0
+        let proxy = try OrdinaryGoProxy()
+        _ = try proxy.start()
+        defer { app.terminate(); proxy.stop() }
+        let job = try startJourneyMerge(fixture, through: proxy, sources: fixture.four,
+                                     subject: fixture.four[index], disconnect: true)
+        XCTAssertTrue(waitForButton("merge.subject." + fixture.four[index]).label.hasPrefix("1 · Subject"))
+        try commitImageMerge(fixture, through: proxy, jobID: job)
+    }
+
+    func testImageMergeEditDiscardThenAdoptPreservesBodyAndTags() throws {
+        let fixture = try imageMergeFixture()
+        let proxy = try OrdinaryGoProxy()
+        _ = try proxy.start()
+        defer { app.terminate(); proxy.stop() }
+        let job = try startJourneyMerge(fixture, through: proxy, sources: fixture.sources)
+        let original = try fetchSmokeMergeArtifact(jobID: job, token: fixture.token)
+        let paragraph = try XCTUnwrap(original.document.blocks.first(where: { $0.type == "paragraph" })?.content?.first?.text)
+        let tag = "ios-leaf"
+        let marker = "iOS" + UUID().uuidString.prefix(5)
+        let editor = waitFor("merge.artifact.editor")
+        let body = editor.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR value == %@", paragraph, paragraph)).firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 10))
+        if !body.isHittable { editor.swipeUp() }
+        body.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
+        app.typeText(" " + marker + " ")
+        editor.swipeDown()
+        waitForButton("merge.artifact.add-tag").tap()
+        waitFor("merge.artifact.tag-input").typeText(tag + "\n")
+        XCTAssertTrue(waitForButton("merge.artifact.tag." + tag).exists)
+        let revise = waitForButton("merge.image.revise")
+        if !revise.isHittable { app.scrollViews.firstMatch.swipeDown() }
+        waitForEnabled(revise).tap()
+        waitFor("merge.image.instruction")
+        let edited = try fetchSmokeMergeArtifact(jobID: job, token: fixture.token)
+        let authored = edited.document.blocks.flatMap { ($0.content ?? []).compactMap(\.text) }.joined()
+        XCTAssertTrue(authored.contains(marker))
+        XCTAssertTrue(edited.presentation.tags.contains(tag))
+        let initial = edited.document.blocks.compactMap { $0.props?.mediaRef }
+        for adopt in [false, true] {
+            if adopt { waitForEnabled(waitForButton("merge.image.revise")).tap() }
+            let instruction = waitFor("merge.image.instruction")
+            instruction.tap()
+            instruction.typeText("突出叶片")
+            waitForEnabled(waitForButton("merge.image.preview")).tap()
+            XCTAssertTrue(waitFor("merge.image.proposed", timeout: 45).exists)
+            XCTAssertTrue(waitFor("merge.image.original").exists)
+            captureMergeVisual(adopt ? "adopt" : "discard")
+            waitForButton(adopt ? "merge.image.accept" : "merge.image.discard").tap()
+            waitForMissing("merge.image.instruction", timeout: 15)
+            waitForMissing("merge.image.proposed", timeout: 30)
+            let current = try fetchSmokeMergeArtifact(jobID: job, token: fixture.token)
+            let refs = current.document.blocks.compactMap { $0.props?.mediaRef }
+            XCTAssertEqual(current.latestRevision, edited.latestRevision + (adopt ? 1 : 0))
+            XCTAssertEqual(refs.first == initial.first, !adopt)
+            XCTAssertEqual(refs.dropFirst(), initial.dropFirst())
+            XCTAssertEqual(authored, current.document.blocks.flatMap { ($0.content ?? []).compactMap(\.text) }.joined())
+            XCTAssertEqual(current.presentation.tags, edited.presentation.tags)
+            let ref = try XCTUnwrap(refs.first)
+            let mediaPath = "/api/merge/jobs/" + job + "/artifact/media/" + ref
+            let deadline = Date().addingTimeInterval(12)
+            while !proxy.mediaReads.contains(where: { $0.path == mediaPath && $0.status == 200 }), Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            }
+            let image = try XCTUnwrap(proxy.mediaReads.last { $0.path == mediaPath && $0.status == 200 }?.digest)
+            func hex<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
+                bytes.map { String(format: "%02x", $0) }.joined()
+            }
+            let bodySHA = hex(SHA256.hash(data: Data(authored.utf8)))
+            let tagsSHA = hex(SHA256.hash(data: try JSONEncoder().encode(current.presentation.tags)))
+            print("Image decision adopt=\(adopt) v=\(current.latestRevision) image=\(hex(image)) body=\(bodySHA) tags=\(tagsSHA)")
+        }
+        XCTAssertFalse(app.buttons["merge.image.revise"].exists)
+        XCTAssertEqual(proxy.mutations.filter { $0.path.hasSuffix("/main-image") }.count, 3)
+        try commitImageMerge(fixture, through: proxy, jobID: job, marker: marker)
+    }
+
+    func testWebImageMergeCanBeEditedAndReusedInLibrary() throws {
+        let fixture = try imageMergeFixture()
+        guard let webAsset = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_WEB_MERGE_ID"] else {
+            throw XCTSkip("Requires an existing Web Merge result")
+        }
+        let proxy = try OrdinaryGoProxy()
+        _ = try proxy.start()
+        defer { app.terminate(); proxy.stop() }
+        let card = try fetchSmokeCard(id: webAsset, token: fixture.token, sync: true)
+        let raw = try XCTUnwrap(card.contentJSON)
+        let body = try JSONDecoder().decode(SmokeBlockNoteDocument.self, from: Data(raw.utf8))
+        let images = body.blocks.compactMap { $0.props?.mediaRef }
+        XCTAssertTrue(images.first?.hasPrefix("med_mgv1_") == true)
+        let text = try XCTUnwrap(body.blocks.first(where: { $0.type == "paragraph" })?.content?.first?.text)
+        app.launchEnvironment = [APIEnvironment.overrideEnvironmentKey: proxy.origin, "CHORAI_UI_TEST": "1",
+            "CHORAI_UI_TEST_AUTH_TOKEN": fixture.token, "CHORAI_UI_TEST_ACTOR_ID": fixture.actor_id,
+            "CHORAI_UI_TEST_MERGE_SESSION_SCOPE": sparkSessionScope]
+        app.launch()
+        openOrdinaryLibrary()
+        let preview = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", String(text.prefix(36)))).firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 40))
+        preview.tap()
+        assertRenderedEditorParagraph(text)
+        captureMergeVisual("web-reopen")
+        if let version = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_REUSE_EDITED_VERSION"] {
+            XCTAssertEqual(card.documentVersionID, version)
+            closeNewNoteEditor()
+            app.terminate()
+            let job = try startJourneyMerge(fixture, through: proxy, sources: [webAsset, fixture.reuse_id])
+            try commitImageMerge(fixture, through: proxy, jobID: job)
+            return
+        }
+        let marker = "iOS" + UUID().uuidString.prefix(5)
+        appendToCardEditorParagraph(" " + marker, after: text)
+        dismissCardEditorKeyboardWithVerticalDrag()
+        waitForSmokeCardState(id: webAsset, token: fixture.token, timeout: 40) { $0.content.contains(marker) }
+        let edited = try fetchSmokeCard(id: webAsset, token: fixture.token, sync: true)
+        let editedRaw = try XCTUnwrap(edited.contentJSON)
+        let editedBody = try JSONDecoder().decode(SmokeBlockNoteDocument.self, from: Data(editedRaw.utf8))
+        XCTAssertTrue(editedRaw.contains(marker))
+        XCTAssertEqual(editedBody.blocks.compactMap { $0.props?.mediaRef }, images)
+        XCTAssertNotEqual(edited.syncToken, card.syncToken)
+        captureMergeVisual("web-edit")
+        closeNewNoteEditor()
+        app.terminate()
+        let job = try startJourneyMerge(fixture, through: proxy, sources: [webAsset, fixture.reuse_id])
+        try commitImageMerge(fixture, through: proxy, jobID: job)
     }
 
     func testMergeRelaunchResumesCommitsAndReturnsCanonicalCardToLibrary() throws {
@@ -12829,6 +13697,7 @@ final class ArcNoteUITests: XCTestCase {
             let title: String?
             let content: String
             let contentJSON: String?
+            let documentVersionID: String?
             let syncToken: String?
             let isPublic: Bool
             let isPinned: Bool
@@ -12841,6 +13710,7 @@ final class ArcNoteUITests: XCTestCase {
             enum CodingKeys: String, CodingKey {
                 case id, title, content, tags, rate
                 case contentJSON = "content_json"
+                case documentVersionID = "note_document_version_id"
                 case syncToken = "sync_token"
                 case isPublic = "is_public"
                 case isPinned = "is_pinned"
@@ -12967,6 +13837,10 @@ final class ArcNoteUITests: XCTestCase {
 	}
 
 	private struct SmokeStructuredBlock: Decodable {
+        struct ImageProps: Decodable { let mediaRef: String? }
+        struct Inline: Decodable { let text: String? }
+        let props: ImageProps?
+        let content: [Inline]?
 		let id: String
 		let type: String
 		let children: [SmokeStructuredBlock]?

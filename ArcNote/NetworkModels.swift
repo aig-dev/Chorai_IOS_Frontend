@@ -779,6 +779,7 @@ struct CardLinksData: Codable {
             let relatedAssetId = item.sourceAssetId.isEmpty ? item.linkedCardId : item.sourceAssetId
             let directedItem = CardLinkItem(
                 linkId: item.linkId,
+                linkType: item.linkType,
                 sourceAssetId: item.sourceAssetId,
                 targetAssetId: item.targetAssetId,
                 linkedCardId: relatedAssetId,
@@ -833,6 +834,7 @@ struct CardLinkAuthor: Codable {
 }
 struct CardLinkItem: Codable, Identifiable {
     let linkId: String
+    let linkType: String?
     let sourceAssetId: String
     let targetAssetId: String
     let linkedCardId: String
@@ -846,14 +848,16 @@ struct CardLinkItem: Codable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case author
         case noteLinkId = "note_link_id"
+        case linkType = "link_type"
         case sourceAssetId = "source_asset_id"
         case targetAssetId = "target_asset_id"
         case title, content
         case createdAt = "created_at"
     }
 
-    init(linkId: String, sourceAssetId: String = "", targetAssetId: String = "", linkedCardId: String, title: String?, content: String?, createdAt: String, author: CardLinkAuthor?) {
+    init(linkId: String, linkType: String? = nil, sourceAssetId: String = "", targetAssetId: String = "", linkedCardId: String, title: String?, content: String?, createdAt: String, author: CardLinkAuthor?) {
         self.linkId = linkId
+        self.linkType = linkType
         self.sourceAssetId = sourceAssetId
         self.targetAssetId = targetAssetId
         self.linkedCardId = linkedCardId
@@ -866,6 +870,7 @@ struct CardLinkItem: Codable, Identifiable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         linkId = try container.decode(String.self, forKey: .noteLinkId)
+        linkType = try container.decodeIfPresent(String.self, forKey: .linkType)
         sourceAssetId = try container.decode(String.self, forKey: .sourceAssetId)
         targetAssetId = try container.decode(String.self, forKey: .targetAssetId)
         linkedCardId = targetAssetId.isEmpty ? sourceAssetId : targetAssetId
@@ -878,6 +883,7 @@ struct CardLinkItem: Codable, Identifiable {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(linkId, forKey: .noteLinkId)
+        try container.encodeIfPresent(linkType, forKey: .linkType)
         try container.encode(sourceAssetId, forKey: .sourceAssetId)
         try container.encode(targetAssetId, forKey: .targetAssetId)
         try container.encodeIfPresent(title, forKey: .title)
@@ -901,6 +907,7 @@ struct CardLinkItem: Codable, Identifiable {
 
         return CardLinkItem(
             linkId: linkId,
+            linkType: linkType,
             sourceAssetId: sourceAssetId,
             targetAssetId: targetAssetId,
             linkedCardId: linkedCardId,

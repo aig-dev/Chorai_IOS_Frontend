@@ -7,6 +7,7 @@ struct ChatView: View {
         ChatHistoryVisibilityDependency
     @Binding var showSideMenu: Bool
     @State private var isSearchMode = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var searchText = ""
     @FocusState private var isSearchFocused: Bool
     @State private var selectedChat: String? = nil
@@ -153,6 +154,9 @@ struct ChatView: View {
         .onAppear {
             chatManager.bindVisibility(chatHistoryDependency)
             chatManager.loadConversations()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { chatManager.refreshConversations() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("CloseAllPopups"))) { _ in
             print("收到关闭所有popup通知")

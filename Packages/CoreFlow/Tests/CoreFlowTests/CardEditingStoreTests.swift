@@ -2034,6 +2034,23 @@ final class CardEditingStoreTests: XCTestCase {
         XCTAssertEqual(store.links, [created])
     }
 
+    func testSourceLinkSurvivesRemovalOfIndependentManualLink() async {
+        let source = CardEditingLink(sourceCardID: "B", targetCardID: "D", title: "Source", noteLinkID: "origin", isMergeLink: true)
+        let manual = CardEditingLink(sourceCardID: "D", targetCardID: "B", title: "Manual", noteLinkID: "ordinary")
+        let service = MockCardEditingService()
+        service.deleteLinkResults = [.success(())]
+        let store = CardEditingStore(cardID: "D", draft: .init(title: nil, content: "Body", tags: [], isPublic: false),
+                                     backgroundMediaRef: nil, links: [manual, source], service: service)
+        let rejected = await store.deleteLink(source)
+        XCTAssertFalse(rejected)
+        XCTAssertTrue(service.deleteLinkRequests.isEmpty)
+        XCTAssertEqual(store.links, [manual, source])
+        let accepted = await store.deleteLink(manual)
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(service.deleteLinkRequests, [manual])
+        XCTAssertEqual(store.links, [source])
+    }
+
     func testDeleteLinkReceiptOnlyRemovesTheExactAssociation() async {
         let old = CardEditingLink(sourceCardID: "ast_1", targetCardID: "ast_2", title: "Old", noteLinkID: "old_link")
         let replacement = CardEditingLink(sourceCardID: "ast_1", targetCardID: "ast_2", title: "New", noteLinkID: "new_link")

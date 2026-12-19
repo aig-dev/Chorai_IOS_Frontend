@@ -1,5 +1,63 @@
 # iOS execution boundaries
 
+## Merge images
+
+2026-12-15. The [Merge image acceptance record](../qa/2026-12-15-merge-images.md)
+covers simulator and Web handoff on a controlled API. Production still rejects
+new image inputs by default. No client flag bypasses that decision.
+
+[MergeSessionStore](../../Packages/CoreFlow/Sources/CoreFlow/MergeSessionStore.swift)
+keeps the opening NOTE selected while the user moves a subject to the front.
+The ordered request survives loss of the original outcome. The
+[selection and task UI](../../ArcNote/CoreFlow/MergeLifecycleViews.swift)
+distinguishes an image under analysis, an unconfirmed paid result and a
+permission stop. A missing status read during receipt recovery cannot turn
+into a replacement generation. The existing snapshot can retain the validated
+source and unit locator for failed analysis.
+
+[NoteReaderMedia](../../ArcNote/HTMLWebView.swift) maps editor-only locators
+to the current actor’s job media. Switching sessions or documents retires the
+mapping. The [artifact editor](../../ArcNote/CoreFlow/MergeArtifactEditorSurface.swift)
+captures pending input and flushes changes before a deliberate main image
+revision. A candidate stays in the sheet until dismissed or accepted. Acceptance
+reuses its revision, instruction and key, checks the server readback and
+adopts only a change to the first media reference. Ordinary NOTE editing
+and committed downloads keep their existing ownership.
+
+## Account AI decisions and conversation history
+
+2026-12-15. Settings → AI processing, new Chora sends, Spark triggers and text
+Merge creation share [AIConsentFlow](../../ArcNote/AIConsent.swift). Each action
+checks the signed-in account online. A positive decision must be effective,
+confirmed and match the complete current disclosure. Enable and Continue are
+separate actions. Cancellation, pending confirmation and failed checks preserve
+the input. Settings can withdraw an existing choice even when the new notice
+is unavailable. A missing change receipt leaves only the original change ID,
+revision, digest and choice under the API origin and actor. An explicit retry
+uses these values. A conflicting update requires another choice. Refresh never
+submits content. Human messages and ordinary notes remain available with AI off.
+
+The live Spark store asks before recording a new execution, including deeper
+steps. The live Merge store checks before creating a job or a replacement.
+Unconfirmed creates and Spark triggers wait for an explicit retry after restart,
+using their original identity. Confirmed activity, job and artifact reads remain
+available. Account recovery requires fresh authentication and a separate restore
+decision. Restoring leaves AI off.
+
+In an individual chat, Clear for me freezes the last visible message ID on
+confirmation. [ChatDetailManager](../../ArcNote/Models/ChatModels.swift) stores
+the pending UUID and message boundary by API origin, actor and conversation.
+Retry repeats this command even after a new message arrives. An anchor conflict
+reloads history and needs a new confirmation. A verified receipt or an owner
+history.cleared event invalidates old list and message reads, note hydration and
+reply indicators before the app requests the current history. The remaining
+messages, including a new round after an earlier operation, come from the server.
+Hide on This Device still uses the separate device cutoff. No step erases the
+other participant’s copy or promises physical removal.
+
+The [verification record](../qa/2026-12-15-account-ai-chat.md) records the original
+late-page failure, controlled tests, cross-device operations and rollback limits.
+
 2026-12-14: Merge preserves public job recovery codes through the real network adapter and the existing actor-scoped snapshot. An unconfirmed original result stays on the original job; processing denial persists as stopped and cannot become replacement generation. Task actions, lifecycle copy and CoreFlow guards share that boundary. [Bounded recovery qualification](../qa/2026-12-14-merge-client-recovery.md) covers 154 CoreFlow, 32 hosted and four UI tests plus Debug/Debug-Production/Release builds; provider receipt and complete source-authority closure remain separate.
 
 2026-12-02: new image-input Merge requests receive a specific rejection. Only the matching pending creation is discarded; a rejected replacement restores its already confirmed task. Fresh selections can return to choosing notes or leave. Unknown responses retain their original request. See the [bounded first-release gate](../qa/2026-12-02-merge-image-admission.md); ordinary note image editing and text Merge remain available.

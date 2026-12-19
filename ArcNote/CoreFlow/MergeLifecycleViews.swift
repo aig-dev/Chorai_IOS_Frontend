@@ -368,16 +368,22 @@ final class MergeCandidateStore: ObservableObject {
                         self?.anchorError = "Card unavailable"
                         return
                     }
+                    guard response.data.id == self?.anchorCardID,
+                          let version = response.data.noteDocumentVersionID,
+                          !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        self?.anchorError = "This note hasn’t synced yet. Try again after syncing."
+                        return
+                    }
                     self?.anchorError = nil
                     self?.anchorCard = MergeCard(
                         id: response.data.id,
-                        versionID: response.data.noteDocumentVersionID,
+                        versionID: version,
                         date: Self.relativeDate(response.data.createdAt),
                         content: response.data.content,
                         contentJSON: response.data.contentJSON,
                         backgroundMediaRef: response.data.backgroundMediaRef,
                         tags: response.data.tags,
-                        isUserCard: response.data.author != nil,
+                        isUserCard: !response.data.isOwner && response.data.author != nil,
                         userName: response.data.author?.username,
                         avatarUrl: response.data.author?.avatar,
                         favoriteCount: response.data.favoriteCount,
@@ -420,9 +426,7 @@ final class MergeCandidateStore: ObservableObject {
                 cardsError = nil
                 cards = Self.mergeCards(
                     response.data.ownCards
-                        + response.data.favoritedCards
-                        + response.data.likedCards
-                        + response.data.linkedCards,
+                        + response.data.favoritedCards,
                     excluding: anchorCardID
                 )
             }
@@ -444,7 +448,7 @@ final class MergeCandidateStore: ObservableObject {
                 contentJSON: card.contentJSON,
                 backgroundMediaRef: card.backgroundMediaRef,
                 tags: card.tags,
-                isUserCard: card.author != nil,
+                isUserCard: card.isOwner != true && card.ownerActorId != AuthManager.shared.currentUser?.id && card.author != nil,
                 userName: card.author?.username,
                 avatarUrl: card.author?.avatar,
                 favoriteCount: card.favoriteCount,
@@ -479,7 +483,9 @@ private struct MergeLifecycleView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ObservedObject var store: MergeSessionStore
     @ObservedObject var candidates: MergeCandidateStore
+    @StateObject private var consent = AIConsentFlow()
     @State private var searchText = ""
+    @State private var sourceImages: [String: String] = [:]
     @FocusState private var isTextInputFocused: Bool
     @State private var pendingCancellationIntent: MergeCancellationIntent?
 
@@ -569,9 +575,20 @@ private struct MergeLifecycleView: View {
             )
             .background { atmosphere }
         }
+        .aiProcessingSheet(consent)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if case .selection = store.phase {
-                selectionAction
+                VStack(spacing: 0) {
+                    if !sourceImages.isEmpty, !isTextInputFocused {
+                        MergeSourceOrder(sources: store.selectedSources, images: sourceImages) { id in
+                            store.setSubject(assetID: id)
+                        }
+                        .padding(.top, 6)
+                        .padding(.horizontal, 22)
+                        .background(ChoraiTheme.background)
+                    }
+                    selectionAction
+                }
             }
         }
         .foregroundStyle(ChoraiTheme.ink)
@@ -617,6 +634,7 @@ private struct MergeLifecycleView: View {
             DragGesture()
                 .onEnded { value in
                     guard !isArtifactPresentation,
+                          value.startLocation.x <= 32,
                           value.translation.width > 100,
                           abs(value.translation.height) < 50 else {
                         return
@@ -706,6 +724,8 @@ private struct MergeLifecycleView: View {
             recoverableContent(label: "Confirming result", identifier: "merge.phase.result-unconfirmed")
         case .paused:
             recoverableContent(label: "Paused", identifier: "merge.phase.paused")
+        case .failed where store.needsImageAnalysis:
+            recoverableContent(label: "Waiting for image analysis", identifier: "merge.phase.pending-media")
         case .failed where store.isProcessingDenied:
             recoverableContent(label: "Merge stopped", identifier: "merge.phase.processing-denied")
         case .failed:
@@ -738,7 +758,7 @@ private struct MergeLifecycleView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Bring a few\nideas together.")
                         .font(.system(.largeTitle, design: .serif).weight(.medium))
-                    Text("Choose text-only notes from your notes and collections. Your originals remain intact.")
+                    Text("Choose notes from your Library and collections. Your originals remain intact.")
                         .font(.subheadline)
                         .foregroundStyle(ChoraiTheme.secondaryInk)
                 }
@@ -797,6 +817,28 @@ private struct MergeLifecycleView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .frame(maxHeight: .infinity, alignment: .top)
+        .task(id: store.selectedSources) {
+            let selection = store.selectedSources
+            let cards = [candidates.anchorCard].compactMap { $0 } + candidates.cards
+            let selected = cards.compactMap { card -> (String, String)? in
+                guard selection.contains(where: { $0.assetID == card.id && $0.versionID == card.versionID }),
+                      let json = card.contentJSON else { return nil }
+                return (card.id, json)
+            }
+            let refs = await Task.detached(priority: .userInitiated) {
+                var images: [String: String] = [:]
+                for (id, document) in selected {
+                    let preview = LibraryCardPreviewParser.parse(content: "", contentJSON: document,
+                                                                  allowsLocalImages: true)
+                    if let ref = preview.imageMediaRef, NoteReaderMediaURL.canonical(ref) { images[id] = ref }
+                }
+                return images
+            }.value
+            guard !Task.isCancelled, selection == store.selectedSources else { return }
+            // Searches can hide earlier choices. Keep their original previews.
+            let ids = Set(selection.map(\.assetID))
+            sourceImages = sourceImages.filter { ids.contains($0.key) }.merging(refs) { _, new in new }
+        }
     }
 
     private var searchBar: some View {
@@ -816,6 +858,21 @@ private struct MergeLifecycleView: View {
         .padding(.horizontal, 22)
     }
 
+    private func retryMerge() {
+        if let onRetryFailure { onRetryFailure() } else { store.retry() }
+    }
+
+    private func reviewCreation(_ action: @escaping @MainActor () -> Void) {
+        guard store.requiresAIProcessingChoice else { action(); return }
+        let selection = store.selectedSources
+        Task {
+            await consent.request { allowed in
+                guard allowed, selection == store.selectedSources else { return }
+                action()
+            }
+        }
+    }
+
     private var selectionAction: some View {
         MergeSelectionPrimaryAction(
             count: store.selectedSources.count,
@@ -826,7 +883,7 @@ private struct MergeLifecycleView: View {
                 onboardingState: onboardingStore?.contextualTipState,
                 targetIsVisible: store.canCreate
             )
-            store.create()
+            reviewCreation { store.create() }
         }
         .overlay {
             ContextualGuideTargetHalo(
@@ -859,6 +916,15 @@ private struct MergeLifecycleView: View {
     }
 
     private var mergeStatusDetail: String? {
+        if store.needsImageAnalysis {
+            if let position = store.pendingImage {
+                return "An image in source \(position.source) still needs analysis. It’s item \(position.unit), counting text and images across all sources. Try again later."
+            }
+            return "An image still needs analysis. Try again later with the same notes."
+        }
+        if store.isAwaitingOriginalResult, store.activeSnapshot?.lastErrorCode == "IMAGE_RESULT_UNCONFIRMED" {
+            return "We’re checking the original image. You can leave and reopen this task without generating another image."
+        }
         if store.isAwaitingOriginalResult {
             return "We’re checking the original result. Keep this task; checking again won’t start another Merge."
         }
@@ -1001,10 +1067,11 @@ private struct MergeLifecycleView: View {
                         accessibilityLabel: store.isAwaitingOriginalResult ? "Check original Merge" : "Retry Merge",
                         accessibilityIdentifier: "merge.retry"
                     ) {
-                        if let onRetryFailure {
-                            onRetryFailure()
+                        if !store.isAwaitingOriginalResult, let current = store.activeSnapshot,
+                           current.jobID == nil || current.lastStatus == .failed || store.notFoundResource == .jobStatus {
+                            reviewCreation { retryMerge() }
                         } else {
-                            store.retry()
+                            retryMerge()
                         }
                     }
                 }
@@ -1108,6 +1175,74 @@ private struct MergeLifecycleView: View {
 
 }
 
+struct MergeSourceOrder: View {
+    let sources: [MergeSource]
+    let images: [String: String]
+    var choose: ((String) -> Void)?
+
+    private var subject: String? { sources.first { images[$0.id] != nil }?.id }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(choose == nil ? "Source order" : "The first image sets the subject.")
+                .font(.caption)
+                .foregroundStyle(ChoraiTheme.secondaryInk)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 7) {
+                    ForEach(Array(sources.enumerated()), id: \.element.id) { index, source in
+                        let primary = source.id == subject
+                        let action = primary ? "Subject" : (choose != nil && images[source.id] != nil ? "Set as subject" : "Source")
+                        Button { choose?(source.id) } label: {
+                            VStack(spacing: 4) {
+                                thumbnail(source)
+                                    .frame(width: 80, height: 46)
+                                    .background(ChoraiTheme.raisedSurface)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    .overlay {
+                                        if primary {
+                                            RoundedRectangle(cornerRadius: 10).strokeBorder(ChoraiTheme.accent, lineWidth: 2)
+                                        }
+                                    }
+                                    .overlay(alignment: .topLeading) {
+                                        Text("\(index + 1)")
+                                            .font(.caption2.weight(.semibold).monospacedDigit())
+                                            .frame(minWidth: 17, minHeight: 17)
+                                            .background(ChoraiTheme.surface, in: Circle())
+                                            .padding(2)
+                                    }
+                                Text(action).font(.caption.weight(.medium))
+                            }
+                            .foregroundStyle(primary ? ChoraiTheme.accent : ChoraiTheme.ink)
+                            .frame(minWidth: 80, minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(choose == nil || primary || images[source.id] == nil)
+                        .accessibilityLabel("\(index + 1) · \(action) · \(source.preview)")
+                        .accessibilityIdentifier("merge.subject." + source.id)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .id(subject)
+        }
+    }
+
+    @ViewBuilder private func thumbnail(_ source: MergeSource) -> some View {
+        if let ref = images[source.id], let origin = URL(string: APIConfiguration.baseURL),
+           let url = NoteReaderMediaURL.target(ref: ref, assetID: source.id, origin: origin) {
+            NoteMediaPreview(url: url, cardID: source.id) { phase in
+                switch phase {
+                case .success(let image): image.resizable().scaledToFit()
+                case .failure: Image(systemName: "photo.badge.exclamationmark")
+                default: ProgressView()
+                }
+            }
+        } else {
+            Text(source.preview).lineLimit(2).font(.caption)
+        }
+    }
+}
+
 private struct MergeSelectionPrimaryAction: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let count: Int
@@ -1179,13 +1314,7 @@ private struct MergeArtifactEditorHost: View {
 
     init(store: MergeSessionStore, onBack: @escaping () -> Void) {
         _controller = StateObject(
-            wrappedValue: MergeArtifactDraftController(
-                store: store,
-                // The current artifact contract exposes no authorized display
-                // URL. Keep canonical media references and show the surface's
-                // explicit secure-preview fallback instead of inventing one.
-                authorizedDisplayURLsByMediaReference: [:]
-            )
+            wrappedValue: MergeArtifactDraftController(store: store)
         )
         self.onBack = onBack
     }
@@ -1758,9 +1887,15 @@ private actor MergeArtifactFixtureService: CoreMergeServing {
     }
 
     func job(id: String) async throws -> MergeJob {
+        let status: MergeJobStatus = switch behavior.recoveryCode {
+        case "AI_PROCESSING_DENIED", "MEDIA_UNDERSTANDING_UNAVAILABLE": .failed
+        case "TEXT_RESULT_UNCONFIRMED": .planned
+        case "IMAGE_RESULT_UNCONFIRMED": .generating
+        default: .artifactReady
+        }
         return MergeJob(
             jobID: id,
-            status: behavior.recoveryCode == "AI_PROCESSING_DENIED" ? .failed : (behavior.recoveryCode == "TEXT_RESULT_UNCONFIRMED" ? .planned : .artifactReady),
+            status: status,
             capability: "structured_text",
             selectedCapability: "structured_text",
             planScore: nil,
@@ -1768,7 +1903,8 @@ private actor MergeArtifactFixtureService: CoreMergeServing {
             latestCommit: nil,
             failureStage: nil,
             errorCode: behavior.recoveryCode,
-            failureReason: nil
+            failureReason: nil,
+            pendingMedia: "src_02/unit_004"
         )
     }
 

@@ -5,6 +5,41 @@ import XCTest
 
 @MainActor
 final class SparkUnknownOutcomeTests: XCTestCase {
+    func testWaitingForAIDecisionDoesNotQueueOrSendACancelledSpark() async {
+        let (store, service, persistence) = harness()
+        var finish: ((Bool) -> Void)?
+        store.requestAIProcessing = { finish = $0 }
+        let source = service.enqueueCard()
+        store.start()
+        source.send(card())
+        source.send(completion: .finished)
+        await settle()
+        XCTAssertTrue(service.triggerCalls.isEmpty)
+        XCTAssertNil(persistence.lastSaved?.pendingTrigger)
+        finish?(false)
+        XCTAssertFalse(store.isInteractionLocked)
+        XCTAssertNil(persistence.lastSaved?.pendingTrigger)
+        let second = service.enqueueCard()
+        _ = service.enqueueTrigger()
+        store.retryTrigger()
+        second.send(card())
+        second.send(completion: .finished)
+        await settle()
+        XCTAssertTrue(service.triggerCalls.isEmpty)
+        finish?(true)
+        await settle()
+        XCTAssertEqual(service.triggerCalls.count, 1)
+        XCTAssertNotNil(persistence.lastSaved?.pendingTrigger)
+        let other = MockCoreSparkService()
+        let restored = SparkSessionStore(actorID: "act_user", rootSourceAssetID: "ast_root", service: other, persistence: persistence)
+        restored.requestAIProcessing = { $0(true) }
+        restored.start()
+        XCTAssertTrue(other.triggerCalls.isEmpty, "Reauthorization cannot auto-submit an earlier request")
+        _ = other.enqueueTrigger()
+        restored.retryTrigger()
+        XCTAssertEqual(other.triggerCalls.first?.requestKey, service.triggerCalls.first?.requestKey)
+    }
+
     func testEmptyHistoryKeepsOriginalRequestIdentityForExplicitRetry() async {
         let (store, service, persistence) = harness()
         let source = service.enqueueCard()

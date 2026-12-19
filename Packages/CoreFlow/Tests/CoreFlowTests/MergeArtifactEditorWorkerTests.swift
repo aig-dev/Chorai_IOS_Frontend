@@ -61,6 +61,22 @@ final class MergeArtifactEditorWorkerTests: XCTestCase {
         XCTAssertEqual(missing.unresolvedMediaReferences, ["med_1111111111111111"])
     }
 
+    func testJobBoundLocalPreviewSurvivesProjectionWithoutChangingCanonicalDocument() async throws {
+        let worker = MergeArtifactEditorWorker()
+        let media = "med_mgv1_" + String(repeating: "b", count: 52)
+        let input = Data(#"{"blocks":[{"id":"blk_image","props":{"alignment":"center","mediaRef":"\#(media)","origin":"visual_echo","prominence":"wide","semanticRole":"evidence"},"type":"image"}],"meta":{},"schemaVersion":"card_doc.v1"}"#.utf8)
+        let url = try NoteAttachmentFiles.previewURL(uploadID: UUID().uuidString).absoluteString
+        let projection = try await worker.project(cardDocumentJSON: input, displayURLsByMediaReference: [
+            media: url, "forged": url + "?token=x", "unsafe": "chorai-note-media://other/abc"
+        ])
+        XCTAssertEqual(projection.displayURLsByMediaReference, [media: url])
+        XCTAssertTrue(projection.unresolvedMediaReferences.isEmpty)
+        let result = try await worker.prepareDraft(blockNoteJSON: projection.editable.blockNoteJSON,
+            preserving: projection.editable.preservationManifest, displayURLsByMediaReference: [media: url])
+        XCTAssertEqual(result.documentJSON, input)
+        XCTAssertTrue(result.unresolvedMediaReferences.isEmpty)
+    }
+
     func testUnsupportedOrLossyInputDoesNotProduceDraft() async throws {
         let worker = MergeArtifactEditorWorker()
         do {

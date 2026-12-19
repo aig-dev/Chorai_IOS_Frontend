@@ -8,8 +8,27 @@ protocol ChatConversationFetching {
     func getConversations() -> AnyPublisher<ConversationsResponse, NetworkError>
 }
 
+struct ChatClearCommand: Codable, Sendable, Equatable {
+    let conversationID: String
+    let throughMessageID: String
+    let requestID: UUID
+}
+
+struct ChatClearReceipt: Codable, Sendable {
+    let conversation_id: String
+    let through_message_id: String
+    let request_id: UUID
+    let cleared_at: String
+
+    func confirms(_ command: ChatClearCommand) -> Bool {
+        conversation_id == command.conversationID && through_message_id == command.throughMessageID
+            && request_id == command.requestID && ChatTimestamp.parse(cleared_at) != nil
+    }
+}
+
 @MainActor
 protocol ChatDetailFetching {
+    func clearHistory(_ command: ChatClearCommand) async throws -> ChatClearReceipt
     func getConversationDetail(
         conversationId: String
     ) -> AnyPublisher<ChatDetailResponse, NetworkError>
@@ -35,6 +54,12 @@ protocol ChatDetailFetching {
     ) -> AnyPublisher<NoteCard, NetworkError>
 }
 
+extension ChatDetailFetching {
+    func clearHistory(_ command: ChatClearCommand) async throws -> ChatClearReceipt {
+        throw NetworkError.unauthorized
+    }
+}
+
 extension NetworkManager: ChatConversationFetching, ChatDetailFetching {
     func getReferencedNote(
         cardId: String
@@ -47,6 +72,7 @@ extension NetworkManager: ChatConversationFetching, ChatDetailFetching {
 final class ChatHistoryVisibilityDependency: ObservableObject {
     let visibility: ChatHistoryVisibility
     @Published private(set) var revision = 0
+    let accountClears = PassthroughSubject<(actorID: String, conversationID: String), Never>()
 
     init(visibility: ChatHistoryVisibility = ChatHistoryVisibility()) {
         self.visibility = visibility
@@ -162,12 +188,14 @@ struct ChatDetailConversation: Codable {
     let partner: ChatPartner
     let createdAt: String
     let lastMessageTime: String?
+    var participantType: String? = nil
     
     enum CodingKeys: String, CodingKey {
         case id = "conversation_id"
         case partner = "participant"
         case createdAt = "created_at"
         case lastMessageTime = "last_message_at"
+        case participantType = "participant_type"
     }
 }
 
@@ -337,6 +365,21 @@ class ChatDetailManager: ObservableObject {
     @Published private(set) var pendingSend: ChatSendAttempt?
     @Published private(set) var isSending = false
     @Published private(set) var sendError: String?
+    @Published private(set) var pendingClear: ChatClearCommand?
+    @Published private(set) var isClearing = false
+    @Published private(set) var clearError: String?
+    private var historyVersion = 0
+
+    var requiresAIConsent: Bool {
+        // Only an explicit human participant from the API can bypass the check.
+        fetcher is NetworkManager && conversation?.participantType != "human"
+    }
+
+    var clearAnchor: String? {
+        guard !sessionRetired, !isSending, !isLoading, !isClearing, pendingClear == nil,
+              let message = messages.last, !message.id.isEmpty else { return nil }
+        return message.id
+    }
 
     var composerIsEditable: Bool {
         !sessionRetired && !isSending && (pendingSend == nil || pendingSend?.state == .rejected)
@@ -486,6 +529,7 @@ class ChatDetailManager: ObservableObject {
 
         stopConversationEvents()
         eventConversationID = conversationId
+        pendingClear = savedClear(conversationId)
         restorePendingSend(conversationID: conversationId)
         connectConversationEvents(conversationId: conversationId)
     }
@@ -494,6 +538,9 @@ class ChatDetailManager: ObservableObject {
         // Invalidate identities before canceling: cancellation may synchronously
         // call a transport, and an already enqueued callback may still arrive.
         conversationEpoch = UUID()
+        isClearing = false
+        pendingClear = nil
+        clearError = nil
         sendRequestID = nil
         isSending = false
         pendingSend = nil
@@ -535,6 +582,98 @@ class ChatDetailManager: ObservableObject {
         agentDeliveryState = .idle
     }
     
+    private func clearKey(_ conversationID: String) -> String {
+        "chorai.chat-clear.\(APIConfiguration.baseURL).\(humanActorID).\(conversationID)"
+    }
+
+    private func savedClear(_ conversationID: String) -> ChatClearCommand? {
+        guard let data = UserDefaults.standard.data(forKey: clearKey(conversationID)),
+              let command = try? JSONDecoder().decode(ChatClearCommand.self, from: data),
+              command.conversationID == conversationID else { return nil }
+        return command
+    }
+
+    func clearHistory(through anchor: String) async {
+        guard !sessionRetired, !isClearing, !humanActorID.isEmpty,
+              let id = eventConversationID, !anchor.isEmpty else { return }
+        let command: ChatClearCommand
+        if let retained = savedClear(id) {
+            guard pendingClear == retained, retained.throughMessageID == anchor else {
+                pendingClear = retained
+                return
+            }
+            command = retained
+        } else {
+            if pendingClear != nil {
+                // Another window already retired this command. Do not turn
+                // Retry into a second clear, even when the message ID matches.
+                pendingClear = nil
+                clearError = nil
+                loadMessages(conversationId: id)
+                return
+            }
+            guard clearAnchor == anchor else {
+                clearError = "The conversation changed. Review it before clearing."
+                loadMessages(conversationId: id)
+                return
+            }
+            command = ChatClearCommand(conversationID: id, throughMessageID: anchor, requestID: UUID())
+            guard let bytes = try? JSONEncoder().encode(command) else { return }
+            UserDefaults.standard.set(bytes, forKey: clearKey(id))
+            pendingClear = command
+        }
+        clearError = nil
+        isClearing = true
+        let epoch = conversationEpoch
+        defer { if conversationEpoch == epoch { isClearing = false } }
+        do {
+            let receipt = try await fetcher.clearHistory(command)
+            guard epoch == conversationEpoch else { return }
+            guard receipt.confirms(command) else { throw NetworkError.decodingError }
+            acceptClear(receipt)
+        } catch {
+            guard epoch == conversationEpoch, pendingClear == command else { return }
+            if (error as? NetworkError)?.cardReadStatus == 409 {
+                retireClear(command)
+                clearError = "The conversation changed. Review it before clearing."
+                loadMessages(conversationId: id)
+            } else {
+                clearError = "Clear unconfirmed. Retry when connected."
+            }
+        }
+    }
+
+    private func retireClear(_ command: ChatClearCommand) {
+        let id = command.conversationID
+        if savedClear(id) == command { UserDefaults.standard.removeObject(forKey: clearKey(id)) }
+        pendingClear = savedClear(id)
+    }
+
+    private func acceptClear(_ receipt: ChatClearReceipt) {
+        guard let id = eventConversationID, id == receipt.conversation_id else { return }
+        if let command = pendingClear, receipt.confirms(command) {
+            retireClear(command)
+            clearError = nil
+        }
+        // A page already on the main queue must not restore the old boundary.
+        historyVersion &+= 1
+        messageRequestID = nil
+        messageCancellable?.cancel()
+        hydrationRequestID = nil
+        hydrationCancellable?.cancel()
+        canonicalMessages = []
+        publishVisibleMessages()
+        agentReplyRecoveryRequestID = nil
+        agentReplyRecoverySourceID = nil
+        agentReplyRecoveryCancellable?.cancel()
+        thinkingSourceIDs.removeAll()
+        recoverySourceIDs.removeAll()
+        unscopedDeliveryState = .idle
+        agentDeliveryState = .idle
+        visibilityDependency?.accountClears.send((humanActorID, id))
+        loadMessages(conversationId: id)
+    }
+
     func loadMessages(conversationId: String) {
         guard !sessionRetired else { return }
         startConversationEvents(conversationId: conversationId)
@@ -570,6 +709,16 @@ class ChatDetailManager: ObservableObject {
                     page: latestPage,
                     perPage: firstPage.pagination.perPage
                 )
+                .flatMap { response -> AnyPublisher<MessagesListResponse, NetworkError> in
+                    let current = response.pagination.pages
+                    // Another device may clear between page 1 and our last-page read.
+                    if current > 0, current < latestPage, response.messages.isEmpty {
+                        return fetcher.getMessages(conversationId: conversationId, page: current,
+                                                   perPage: firstPage.pagination.perPage)
+                    }
+                    return Just(response).setFailureType(to: NetworkError.self).eraseToAnyPublisher()
+                }
+                .eraseToAnyPublisher()
             }
             .receive(on: DispatchQueue.main)
             .sink(
@@ -714,6 +863,7 @@ class ChatDetailManager: ObservableObject {
         let epoch = conversationEpoch
         let requestID = UUID()
         sendRequestID = requestID
+        let sentAtVersion = historyVersion
         let request = SendMessageRequest(content: attempt.content, attachedCardId: attempt.referencedAssetID, idempotencyKey: attempt.requestID)
         fetcher.sendMessage(conversationId: conversationId, request: request)
             .receive(on: DispatchQueue.main)
@@ -751,6 +901,11 @@ class ChatDetailManager: ObservableObject {
                     self.composerAttachments = []
                 }
                 if self.eventCancellable == nil { self.connectConversationEvents(conversationId: conversationId) }
+                // An old replay acknowledges delivery, not current visibility.
+                guard self.historyVersion == sentAtVersion, attempt.state == .awaitingFirstReceipt else {
+                    self.loadMessages(conversationId: conversationId)
+                    return
+                }
                 var accepted = message
                 accepted.attachedCards = visibleAttachments.filter { $0.id == attempt.referencedAssetID }
                 self.canonicalMessages.removeAll { $0.id == accepted.id }
@@ -876,6 +1031,15 @@ class ChatDetailManager: ObservableObject {
                        incoming <= previous { return }
                     self.eventCursor.advance(to: eventID)
                 }
+                if event.name == "history.cleared",
+                   let receipt = try? JSONDecoder().decode(ChatClearReceipt.self, from: event.data) {
+                    self.acceptClear(receipt)
+                    return
+                }
+                if event.name == "message.created" {
+                    self.loadMessages(conversationId: conversationId)
+                    return
+                }
                 guard let update = ChatAgentDeliveryReducer.reduce(
                     event: event
                 ) else { return }
@@ -993,7 +1157,8 @@ class ChatDetailManager: ObservableObject {
                 avatarUrl: update.avatarURL
             ),
             createdAt: conversation.createdAt,
-            lastMessageTime: conversation.lastMessageTime
+            lastMessageTime: conversation.lastMessageTime,
+            participantType: conversation.participantType
         )
     }
 
@@ -1076,6 +1241,10 @@ class ChatManager: ObservableObject {
     private let fetcher: any ChatConversationFetching
     private let humanActorID: String
     private var canonicalConversations: [Conversation] = []
+    private var clearCancellable: AnyCancellable?
+    private var readCancellable: AnyCancellable?
+    private var readID: UUID?
+    private var retired = false
     private weak var visibilityDependency: ChatHistoryVisibilityDependency?
     private var visibilityCancellable: AnyCancellable?
     private var avatarUpdateCancellable: AnyCancellable?
@@ -1087,6 +1256,14 @@ class ChatManager: ObservableObject {
     ) {
         self.humanActorID = humanActorID
         self.fetcher = fetcher
+        NotificationCenter.default.publisher(for: .cardReadSessionDidChange)
+            .sink { [weak self] _ in
+                self?.retired = true
+                self?.readID = nil
+                self?.readCancellable?.cancel()
+                self?.canonicalConversations = []
+                self?.conversations = []
+            }.store(in: &cancellables)
         avatarUpdateCancellable = NotificationCenter.default.publisher(
             for: ChoraAvatarUpdate.notification
         )
@@ -1103,16 +1280,31 @@ class ChatManager: ObservableObject {
         visibilityCancellable = dependency.$revision
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.publishVisibleConversations() }
+        clearCancellable = dependency.accountClears.sink { [weak self] update in
+            guard let self, self.humanActorID == update.actorID, !self.retired else { return }
+            self.canonicalConversations = self.canonicalConversations.map { item in
+                guard item.id == update.conversationID else { return item }
+                return Conversation(id: item.id, partner: item.partner, lastMessage: nil,
+                                    unreadCount: 0, createdAt: item.createdAt)
+            }
+            self.publishVisibleConversations()
+            self.loadConversations()
+        }
     }
     
     func loadConversations() {
+        guard !retired else { return }
+        let id = UUID()
+        readID = id
+        readCancellable?.cancel()
         isLoading = true
         error = nil
         
-        fetcher.getConversations()
+        readCancellable = fetcher.getConversations()
             .receive(on: DispatchQueue.main)
             .sink(
                 receiveCompletion: { [weak self] completion in
+                    guard self?.readID == id else { return }
                     self?.isLoading = false
                     if case .failure(let error) = completion {
                         self?.error = error.localizedDescription
@@ -1120,12 +1312,12 @@ class ChatManager: ObservableObject {
                     }
                 },
                 receiveValue: { [weak self] response in
+                    guard self?.readID == id else { return }
                     self?.canonicalConversations = response.conversations
                     self?.publishVisibleConversations()
                     print("获取对话列表成功: \(response.conversations.count) 个对话")
                 }
             )
-            .store(in: &cancellables)
     }
     
     func refreshConversations() {

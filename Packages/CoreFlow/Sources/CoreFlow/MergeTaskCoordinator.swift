@@ -587,6 +587,7 @@ public final class MergeTaskCoordinator: ObservableObject {
             return .pendingCreation
         }
         if store.isProcessingDenied { return .removeOnly }
+        if store.isAwaitingOriginalResult, case .paused = store.phase { return .sameOperation }
         if store.activeSnapshot?.lastStatus == .failed {
             return .replacement
         }
@@ -748,6 +749,19 @@ public final class MergeTaskCoordinator: ObservableObject {
                     sourceCount: pending.snapshot.createRequest.sources.count,
                     createdAt: retained.createdAt,
                     visualState: .recovering
+                )
+                continue
+            }
+
+            if runtime.store.requiresAIProcessingChoice,
+               let pending = collection.pendingCreations[operationID], pending.replacesJobID == nil {
+                // No canonical job ID yet. Keep the original request reachable for
+                // an explicit retry without using this local ID in a network call.
+                let key = "pending:" + operationID
+                nextJobToOperationID[key] = operationID
+                visibleByOperationID[operationID] = MergeTaskSummary(
+                    jobID: key, sourceCount: pending.snapshot.createRequest.sources.count,
+                    createdAt: pending.createdAt, visualState: .recovering
                 )
                 continue
             }

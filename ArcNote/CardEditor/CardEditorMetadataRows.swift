@@ -9,6 +9,7 @@ struct CardEditorLinkItem: Identifiable, Equatable {
     let previewHTML: String?
     let avatarURL: String?
     let canRemove: Bool
+    let sourceNoteID: String?
 
     init(
         sourceCardID: String,
@@ -16,7 +17,8 @@ struct CardEditorLinkItem: Identifiable, Equatable {
         title: String,
         previewHTML: String? = nil,
         avatarURL: String? = nil,
-        canRemove: Bool = false
+        canRemove: Bool = false,
+        sourceNoteID: String? = nil
     ) {
         self.id = "\(sourceCardID)->\(targetCardID)"
         self.sourceCardID = sourceCardID
@@ -25,6 +27,7 @@ struct CardEditorLinkItem: Identifiable, Equatable {
         self.previewHTML = previewHTML
         self.avatarURL = avatarURL
         self.canRemove = canRemove
+        self.sourceNoteID = sourceNoteID
     }
 }
 
@@ -240,6 +243,7 @@ extension CardEditorTagSemantics {
 }
 
 struct CardEditorLinkRow: View {
+    @Environment(\.navigateCard) private var navigateCard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let links: [CardEditorLinkItem]
@@ -283,16 +287,40 @@ struct CardEditorLinkRow: View {
                         ForEach(Array(links.enumerated()), id: \.element.id) {
                             index, link in
                             HStack(spacing: 4) {
-                                CardMetadataRelatedRow(
-                                    cardID: link.id,
-                                    avatarURL: link.avatarURL,
-                                    title: link.title,
-                                    previewHTML: link.previewHTML
-                                )
-                                .accessibilityElement(children: .combine)
-                                .accessibilityIdentifier(
-                                    "cardEditorLink.\(accessibilityComponent(link.id))"
-                                )
+                                if let source = link.sourceNoteID {
+                                    Button {
+                                        onInteraction()
+                                        navigateCard(.detail(source))
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("Source note")
+                                                .font(.caption)
+                                                .foregroundStyle(ChoraiTheme.secondaryInk)
+                                            CardMetadataRelatedRow(
+                                                cardID: source,
+                                                avatarURL: link.avatarURL,
+                                                title: link.title,
+                                                previewHTML: link.previewHTML
+                                            )
+                                        }
+                                        .frame(minHeight: 44)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Source note by \(link.title)")
+                                    .accessibilityIdentifier("cardEditorSource.\(source)")
+                                } else {
+                                    CardMetadataRelatedRow(
+                                        cardID: link.id,
+                                        avatarURL: link.avatarURL,
+                                        title: link.title,
+                                        previewHTML: link.previewHTML
+                                    )
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityIdentifier(
+                                        "cardEditorLink.\(accessibilityComponent(link.id))"
+                                    )
+                                }
 
                                 if link.canRemove {
                                     if unlinkingLinkID == link.id {

@@ -47,6 +47,9 @@ public final class SparkSessionStore: ObservableObject {
         let didShowUpwardCue: Bool
     }
 
+    /// Installed by the live UI. Saved activity reads stay available while AI is off.
+    public var requestAIProcessing: ((@escaping @MainActor (Bool) -> Void) -> Void)?
+
     private let actorID: String
     private let rootSourceAssetID: String
     private let service: CoreSparkServing
@@ -131,7 +134,11 @@ public final class SparkSessionStore: ObservableObject {
             if let pending = snapshot.pendingTrigger {
                 // Resaving this attempt must not reset its parent's saved position.
                 visibleIndex = chain.first { $0.activityID == activeActivityID }?.visibleIndex ?? 0
-                resumePendingTrigger(pending)
+                if requestAIProcessing != nil, pending.committedActivityID == nil {
+                    phase = .failed("Retry to check the previous Spark.")
+                } else {
+                    resumePendingTrigger(pending)
+                }
                 return
             }
             if let activityID = snapshot.activeActivityID {
@@ -436,15 +443,31 @@ public final class SparkSessionStore: ObservableObject {
             sourcePreview: Self.preview(for: source), parentActivityID: parentActivityID,
             startedAt: now(), priorActivityID: activeActivityID, priorVisibleIndex: visibleIndex
         )
-        pendingTrigger = pending
         lastFailedSourceCard = source
         resumePendingTrigger(pending)
     }
 
     // Reopening or Retry resolves the frozen operation, never a history guess.
     // A known commit uses GET; an unknown outcome repeats the exact POST/key.
-    private func resumePendingTrigger(_ pending: PendingSparkTrigger) {
+    private func resumePendingTrigger(_ pending: PendingSparkTrigger, reviewed: Bool = false) {
         guard isCurrentSession(), !snapshotReloadRequired else { return }
+        if !reviewed, pending.committedActivityID == nil, let requestAIProcessing {
+            let token = beginOperation()
+            isInteractionLocked = true
+            let wasSaved = pendingTrigger != nil
+            phase = .triggering
+            requestAIProcessing { [weak self] allowed in
+                guard let self, self.isCurrentOperation(token) else { return }
+                self.isInteractionLocked = false
+                guard allowed else {
+                    if !wasSaved && self.chain.isEmpty { self.sourceCard = nil }
+                    self.phase = .failed("Review AI processing to continue Spark.")
+                    return
+                }
+                self.resumePendingTrigger(pending, reviewed: true)
+            }
+            return
+        }
         let rollback = TriggerRollback(
             sourceCard: sourceCard, results: results, visibleIndex: visibleIndex,
             chain: chain, activeActivityID: activeActivityID, didShowUpwardCue: didShowUpwardCue

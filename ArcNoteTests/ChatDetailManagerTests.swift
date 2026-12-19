@@ -282,6 +282,143 @@ final class ChatDetailManagerTests: XCTestCase {
         manager.stopConversationEvents()
     }
 
+    func testClearRetryKeepsOriginalBoundaryAcrossAccountChangeAndMalformedReceipt() async throws {
+        let fetcher = ControlledChatFetcher()
+        let actor = "test-" + UUID().uuidString
+        let first = ChatDetailManager(humanActorID: actor, fetcher: fetcher, sendPersistence: makeSendStore())
+        first.loadMessages(conversationId: "chat")
+        fetcher.finishMessages(0, ids: ["old"])
+        await drainDelivery()
+        await first.clearHistory(through: "old")
+        let command = try XCTUnwrap(first.pendingClear)
+        XCTAssertEqual(first.messages.map(\.id), ["old"], "An offline clear has no success receipt")
+        XCTAssertEqual(fetcher.clears, [command])
+        NotificationCenter.default.post(name: .cardReadSessionDidChange, object: nil)
+        await first.clearHistory(through: "old")
+        let other = ChatDetailManager(humanActorID: "other", fetcher: fetcher, sendPersistence: makeSendStore())
+        other.startConversationEvents(conversationId: "chat")
+        XCTAssertNil(other.pendingClear)
+        other.stopConversationEvents()
+        let reopened = ChatDetailManager(humanActorID: actor, fetcher: fetcher, sendPersistence: makeSendStore())
+        reopened.startConversationEvents(conversationId: "elsewhere")
+        XCTAssertNil(reopened.pendingClear)
+        reopened.loadMessages(conversationId: "chat")
+        fetcher.finishMessages(1, ids: ["new"])
+        await drainDelivery()
+        XCTAssertEqual(reopened.pendingClear, command)
+        XCTAssertEqual(fetcher.clears, [command], "Switching accounts or reopening cannot replay a clear")
+        fetcher.clearResult = .success(ChatClearReceipt(conversation_id: "chat", through_message_id: "new",
+                                                        request_id: command.requestID, cleared_at: "2026-12-15T08:00:00Z"))
+        await reopened.clearHistory(through: "old")
+        XCTAssertEqual(reopened.pendingClear, command)
+        XCTAssertEqual(reopened.messages.map(\.id), ["new"])
+        fetcher.clearResult = .success(ChatClearReceipt(conversation_id: "chat", through_message_id: "old",
+                                                        request_id: command.requestID, cleared_at: "2026-12-15T08:00:00Z"))
+        await reopened.clearHistory(through: "old")
+        XCTAssertNil(reopened.pendingClear)
+        XCTAssertEqual(fetcher.clears, [command, command, command])
+        guard fetcher.messageReads.count == 3 else { return XCTFail("Expected fresh server page") }
+        fetcher.finishMessages(2, ids: ["new"])
+        await drainDelivery()
+        XCTAssertEqual(reopened.messages.map(\.id), ["new"])
+        reopened.stopConversationEvents()
+    }
+
+    func testStaleClearRequiresFreshConfirmationAndNeverAdoptsNewAnchorOnRetry() async {
+        let fetcher = ControlledChatFetcher()
+        let manager = ChatDetailManager(humanActorID: UUID().uuidString, fetcher: fetcher, sendPersistence: makeSendStore())
+        manager.loadMessages(conversationId: "chat")
+        fetcher.finishMessages(0, ids: ["old"])
+        await drainDelivery()
+        fetcher.clearResult = .failure(.api(statusCode: 409, code: "conflict", message: nil))
+        await manager.clearHistory(through: "old")
+        XCTAssertNil(manager.pendingClear)
+        XCTAssertNotNil(manager.clearError)
+        guard fetcher.messageReads.count == 2 else { return XCTFail("Expected history refresh") }
+        fetcher.finishMessages(1, ids: ["old", "latest"])
+        await drainDelivery()
+        XCTAssertEqual(manager.clearAnchor, "latest")
+        XCTAssertEqual(fetcher.clears.map(\.throughMessageID), ["old"])
+        await manager.clearHistory(through: "latest")
+        XCTAssertEqual(fetcher.clears.map(\.throughMessageID), ["old", "latest"])
+        XCTAssertNotEqual(fetcher.clears.first?.requestID, fetcher.clears.last?.requestID)
+        manager.stopConversationEvents()
+    }
+
+    func testOwnerClearDiscardsInFlightLastPageAndPreservesDraft() async {
+        let fetcher = ControlledChatFetcher()
+        let manager = ChatDetailManager(humanActorID: "human", fetcher: fetcher, sendPersistence: makeSendStore())
+        manager.loadMessages(conversationId: "chat")
+        fetcher.finishMessages(0, ids: ["old"])
+        await drainDelivery()
+        manager.composerText = "Unsent"
+        manager.loadMessages(conversationId: "chat")
+        fetcher.finishMessages(1, ids: ["first"], pages: 4)
+        await drainDelivery()
+        XCTAssertEqual(fetcher.messageReads.map(\.page), [1, 1, 4])
+        fetcher.streams[0].subject.send(ChatConversationEvent(name: "history.cleared", id: "5", data: Data(
+            #"{"conversation_id":"chat","request_id":"1d78076f-b578-4198-9b5c-34d4fb4329d4","through_message_id":"old","cleared_at":"2026-12-15T01:00:00Z"}"#.utf8)))
+        await drainDelivery()
+        XCTAssertEqual(manager.composerText, "Unsent")
+        XCTAssertTrue(manager.messages.isEmpty)
+        fetcher.finishMessages(2, ids: ["late"])
+        await drainDelivery()
+        XCTAssertTrue(manager.displayMessages.isEmpty)
+        XCTAssertEqual(fetcher.messageReads.map(\.page), [1, 1, 4, 1])
+        guard fetcher.messageReads.count == 4 else { return }
+        fetcher.finishMessages(3, ids: [], pages: 0)
+        await drainDelivery()
+        XCTAssertTrue(manager.displayMessages.isEmpty)
+        manager.loadMessages(conversationId: "chat")
+        fetcher.finishMessages(4, ids: ["new"])
+        await drainDelivery()
+        XCTAssertEqual(manager.messages.map(\.id), ["new"])
+        manager.stopConversationEvents()
+    }
+
+    func testClearingBetweenPagesFindsTheRemainingNewRound() async {
+        let fetcher = ControlledChatFetcher()
+        let manager = ChatDetailManager(humanActorID: "human", fetcher: fetcher, sendPersistence: makeSendStore())
+        manager.loadMessages(conversationId: "chat")
+        fetcher.finishMessages(0, ids: ["oldest"], pages: 4)
+        await drainDelivery()
+        fetcher.finishMessages(1, ids: [], pages: 1)
+        await drainDelivery()
+        XCTAssertEqual(fetcher.messageReads.map(\.page), [1, 4, 1])
+        guard fetcher.messageReads.count == 3 else { return }
+        fetcher.finishMessages(2, ids: ["new"])
+        await drainDelivery()
+        XCTAssertEqual(manager.messages.map(\.id), ["new"])
+        manager.stopConversationEvents()
+    }
+
+    func testClearInvalidatesOldListReadAndOnlyTheAffectedPreview() async {
+        let visibility = ChatHistoryVisibilityDependency()
+        let fetcher = ControlledListFetcher()
+        let manager = ChatManager(humanActorID: "human", fetcher: fetcher)
+        manager.bindVisibility(visibility)
+        manager.loadConversations()
+        fetcher.publish(0, preview: "old")
+        await drainDelivery()
+        manager.refreshConversations()
+        fetcher.publish(1, preview: "stale")
+        visibility.accountClears.send(("human", "chat"))
+        await drainDelivery()
+        XCTAssertEqual(manager.conversations.count, 2)
+        XCTAssertNil(manager.conversations.first?.lastMessage)
+        XCTAssertEqual(manager.conversations.last?.lastMessage?.content, "unrelated")
+        XCTAssertEqual(fetcher.reads.count, 3)
+        guard fetcher.reads.count == 3 else { return }
+        fetcher.publish(2, preview: "new")
+        await drainDelivery()
+        XCTAssertEqual(manager.conversations.first?.lastMessage?.content, "new")
+        manager.refreshConversations()
+        fetcher.publish(3, preview: "signed out")
+        NotificationCenter.default.post(name: .cardReadSessionDidChange, object: nil)
+        await drainDelivery()
+        XCTAssertTrue(manager.conversations.isEmpty)
+    }
+
     func testLatestPageStillUsesServerPagination() async {
         let fetcher = ControlledChatFetcher()
         let manager = ChatDetailManager(humanActorID: "human", fetcher: fetcher, sendPersistence: makeSendStore())
@@ -527,6 +664,29 @@ final class ChatDetailManagerTests: XCTestCase {
 }
 
 @MainActor
+private final class ControlledListFetcher: ChatConversationFetching {
+    var reads: [PassthroughSubject<ConversationsResponse, NetworkError>] = []
+
+    func getConversations() -> AnyPublisher<ConversationsResponse, NetworkError> {
+        let read = PassthroughSubject<ConversationsResponse, NetworkError>()
+        reads.append(read)
+        return read.eraseToAnyPublisher()
+    }
+
+    func publish(_ index: Int, preview: String) {
+        let items = ["chat", "other"].map { id in
+            Conversation(id: id, partner: ChatPartner(id: id, username: nil, avatarUrl: nil),
+                         lastMessage: LastMessage(content: id == "chat" ? preview : "unrelated",
+                                                  createdAt: "2026-12-15T12:00:00Z", senderId: id),
+                         unreadCount: 0, createdAt: "2026-12-15T11:00:00Z")
+        }
+        let pagination = ChatPagination(page: 1, perPage: 20, total: 2, pages: 1, hasNext: false, hasPrev: false)
+        reads[index].send(ConversationsResponse(success: true, data: ConversationsData(items: items, pagination: pagination)))
+        reads[index].send(completion: .finished)
+    }
+}
+
+@MainActor
 private final class ControlledChatFetcher: ChatDetailFetching {
     struct MessageRead {
         let conversationID: String
@@ -547,6 +707,13 @@ private final class ControlledChatFetcher: ChatDetailFetching {
     var sendRequests: [SendMessageRequest] = []
     var retries: [PassthroughSubject<AgentReplyRetryResponse, NetworkError>] = []
     var onStream: (() -> Void)?
+    var clears: [ChatClearCommand] = []
+    var clearResult: Result<ChatClearReceipt, NetworkError> = .failure(.timeout)
+
+    func clearHistory(_ command: ChatClearCommand) async throws -> ChatClearReceipt {
+        clears.append(command)
+        return try clearResult.get()
+    }
 
     func getConversationDetail(conversationId: String) -> AnyPublisher<ChatDetailResponse, NetworkError> {
         let subject = PassthroughSubject<ChatDetailResponse, NetworkError>()

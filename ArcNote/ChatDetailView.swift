@@ -102,6 +102,9 @@ struct ChatDetailView: View {
     @FocusState private var isTextFieldFocused: Bool
     @ObservedObject private var selectCardManager = SelectCardPopupManager.shared
     @StateObject private var chatDetailManager: ChatDetailManager
+    @StateObject private var consent = AIConsentFlow()
+    @State private var reviewedMessageID: String?
+    @Environment(\.scenePhase) private var scenePhase
 
     let conversationId: String
 
@@ -203,6 +206,7 @@ struct ChatDetailView: View {
                     .padding(.vertical, 16)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .refreshable { chatDetailManager.loadConversationDetail(conversationId: conversationId) }
                 .onAppear {
                     scrollToBottom(proxy, animated: false)
                 }
@@ -217,6 +221,9 @@ struct ChatDetailView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
+            if chatDetailManager.pendingClear != nil || chatDetailManager.clearError != nil {
+                clearStatus
+            }
             // 选中的notes展示区域
             if !chatDetailManager.composerAttachments.isEmpty {
                 HStack {
@@ -289,10 +296,10 @@ struct ChatDetailView: View {
                     )
 
                     Button {
-                        chatDetailManager.retryAgentReply(
-                            conversationId: conversationId,
-                            sourceMessageId: sourceMessageID
-                        )
+                        afterAIChoice {
+                            guard chatDetailManager.agentDeliveryState == .retryAvailable(sourceMessageID: sourceMessageID) else { return }
+                            chatDetailManager.retryAgentReply(conversationId: conversationId, sourceMessageId: sourceMessageID)
+                        }
                     } label: {
                         HStack(spacing: 7) {
                             Image(systemName: "arrow.clockwise")
@@ -359,20 +366,15 @@ struct ChatDetailView: View {
                         .disabled(!chatDetailManager.composerIsEditable)
 
                     Button(action: {
-                        if let pending = chatDetailManager.pendingSend, pending.state != .rejected {
-                            chatDetailManager.retryPendingSend(conversationId: conversationId)
-                        } else {
-                            chatDetailManager.sendMessage(conversationId: conversationId,
-                                content: chatDetailManager.composerText,
-                                attachedNotes: chatDetailManager.composerAttachments)
-                        }
+                        sendReviewedMessage()
                     }) {
                         ChatComposerIconLabel(symbol: (chatDetailManager.pendingSend != nil && chatDetailManager.pendingSend?.state != .rejected) ? "arrow.clockwise" : "arrow.up", prominent: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel((chatDetailManager.pendingSend != nil && chatDetailManager.pendingSend?.state != .rejected) ? "Retry message" : "Send message")
                     .accessibilityIdentifier("chat.message.send")
-                    .disabled(chatDetailManager.isSending || chatDetailManager.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(consent.busy || chatDetailManager.conversation == nil ||
+                              chatDetailManager.isSending || chatDetailManager.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 .padding(.leading, 16)
                 .padding(.trailing, 2)
@@ -403,6 +405,16 @@ struct ChatDetailView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
             }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    reviewedMessageID = chatDetailManager.clearAnchor
+                } label: {
+                    Image(systemName: "trash").frame(width: 44, height: 44)
+                }
+                .disabled(chatDetailManager.clearAnchor == nil)
+                .accessibilityLabel("Clear this chat for me")
+                .accessibilityIdentifier("chat.clear")
+            }
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 10) {
                     ChatAvatarView(rawValue: chatPartnerAvatar, size: 32)
@@ -414,6 +426,24 @@ struct ChatDetailView: View {
             ChoraiBackground()
                 .ignoresSafeArea()
         )
+        .aiProcessingSheet(consent)
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { chatDetailManager.loadConversationDetail(conversationId: conversationId) }
+        }
+        .alert("Clear this chat for me?", isPresented: Binding(
+            get: { reviewedMessageID != nil }, set: { if !$0 { reviewedMessageID = nil } }
+        ), presenting: reviewedMessageID) { anchor in
+            Button("Cancel", role: .cancel) {}
+            Button("Clear for me", role: .destructive) {
+                Task { await chatDetailManager.clearHistory(through: anchor) }
+            }
+        } message: { _ in
+            if chatDetailManager.requiresAIConsent {
+                Text("These messages will disappear from your account on all devices. Chora will stop using them for future replies. Your notes and new messages will stay.")
+            } else {
+                Text("These messages will disappear from your account on all devices. The other person keeps their copy. Other chats and new messages will stay.")
+            }
+        }
         .sheet(isPresented: Binding(
             get: { selectCardManager.isShowing },
             set: { if !$0 { selectCardManager.hide() } }
@@ -450,6 +480,46 @@ struct ChatDetailView: View {
         .onDisappear {
             chatDetailManager.stopConversationEvents()
         }
+    }
+
+    private func afterAIChoice(_ action: @escaping @MainActor () -> Void) {
+        guard chatDetailManager.requiresAIConsent else { action(); return }
+        Task { await consent.request { allowed in if allowed { action() } } }
+    }
+
+    private func sendReviewedMessage() {
+        let text = chatDetailManager.composerText
+        let notes = chatDetailManager.composerAttachments
+        let pending = chatDetailManager.pendingSend
+        afterAIChoice {
+            guard text == chatDetailManager.composerText, notes == chatDetailManager.composerAttachments,
+                  pending == chatDetailManager.pendingSend else { return }
+            if let pending, pending.state != .rejected {
+                chatDetailManager.retryPendingSend(conversationId: conversationId)
+            } else {
+                chatDetailManager.sendMessage(conversationId: conversationId, content: text, attachedNotes: notes)
+            }
+        }
+    }
+
+    private var clearStatus: some View {
+        HStack {
+            if chatDetailManager.isClearing {
+                ProgressView("Clearing this chat…")
+            } else {
+                Text(chatDetailManager.clearError ?? "Clear unconfirmed.")
+                    .font(.footnote)
+                    .accessibilityIdentifier("chat.clear.status")
+                if let command = chatDetailManager.pendingClear {
+                    Button("Retry clear") {
+                        Task { await chatDetailManager.clearHistory(through: command.throughMessageID) }
+                    }
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("chat.clear.retry")
+                }
+            }
+        }
+        .adaptiveContentGutter()
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool) {

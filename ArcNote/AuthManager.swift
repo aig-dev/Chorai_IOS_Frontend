@@ -19,6 +19,8 @@ final class AuthManager: ObservableObject {
     private static let foregroundVerificationDebounce: TimeInterval = 2
     private static let pendingInterestsActorKey = "pending_interests_actor_id"
     
+    @Published var deletionNotice: DeletionNotice?
+    @Published private(set) var isRequestingDeletion = false
     @Published var isLoggedIn: Bool = false
     @Published var currentUser: User?
     @Published var authToken: String?
@@ -130,6 +132,9 @@ final class AuthManager: ObservableObject {
     #endif
     
     func saveUserSession(_ authResponse: AuthResponse) {
+        deletionNotice = nil
+        isRequestingDeletion = false
+        UserProfileManager.shared.resetSession()
         sessionGeneration &+= 1
         sessionVerification?.cancel(); sessionVerification = nil
         lastVerificationStartedAt = nil
@@ -167,7 +172,29 @@ final class AuthManager: ObservableObject {
         needsInterestSelection = false
     }
 
+    /// Keep the session in memory while the server decides. A killed process
+    /// must not reopen cached notes with a possibly revoked session.
+    func beginAccountDeletion() -> String? {
+        guard !isRequestingDeletion, let token = authToken, !token.isEmpty else { return nil }
+        isRequestingDeletion = true
+        userDefaults.removeObject(forKey: "is_logged_in")
+        return token
+    }
+
+    func finishAccountDeletion(_ notice: DeletionNotice?) {
+        isRequestingDeletion = false
+        if let notice {
+            clearUserSession(clearCode: true)
+            deletionNotice = notice
+        } else {
+            userDefaults.set(true, forKey: "is_logged_in")
+        }
+    }
+
     private func clearUserSession(clearCode: Bool = false) {
+        deletionNotice = nil
+        isRequestingDeletion = false
+        UserProfileManager.shared.resetSession()
         completeInterestSelection()
         sessionGeneration &+= 1
         sessionVerification?.cancel()
@@ -175,6 +202,15 @@ final class AuthManager: ObservableObject {
         verifiedToken = nil
         lastVerificationStartedAt = nil
 
+        // The API can mirror the bearer token into an HttpOnly session cookie.
+        // Never remove a replacement account’s cookie on a late completion.
+        if let authToken, let origin = URL(string: APIConfiguration.baseURL) {
+            let storage = HTTPCookieStorage.shared
+            for cookie in storage.cookies(for: origin) ?? []
+                where cookie.name == "chorai_session" && cookie.value == authToken {
+                storage.deleteCookie(cookie)
+            }
+        }
         // 清除认证信息
         authToken = nil
         currentUser = nil
@@ -204,8 +240,8 @@ final class AuthManager: ObservableObject {
     }
     
     // MARK: 登录方法
-    func login(email: String, password: String) -> AnyPublisher<AuthResponse, NetworkError> {
-        return networkManager.login(email: email, password: password)
+    func login(identifier: String, password: String) -> AnyPublisher<AuthResponse, NetworkError> {
+        return networkManager.login(identifier: identifier, password: password)
             .receive(on: DispatchQueue.main)
             .handleEvents(receiveOutput: { [weak self] authResponse in
                 self?.saveUserSession(authResponse)
@@ -242,7 +278,7 @@ final class AuthManager: ObservableObject {
     }
 
     func verifyRestoredSession(force: Bool = false) {
-        guard sessionPhase != .needsLogin else { return }
+        guard !isRequestingDeletion, sessionPhase != .needsLogin else { return }
         guard isAuthenticated, let token = authToken, !token.isEmpty else {
             sessionPhase = .signedOut
             return

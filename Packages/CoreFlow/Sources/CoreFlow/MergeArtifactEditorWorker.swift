@@ -76,6 +76,23 @@ public actor MergeArtifactEditorWorker {
                 authorized: Self.validatedDisplayURLs(displayURLsByMediaReference)))
     }
 
+    /// An image revision may only substitute the first reference. Reject a
+    /// readback that also changes authored text, placement or any other image.
+    func validateImageRevision(from previous: Data, to next: Data) throws {
+        guard var before = try JSONSerialization.jsonObject(with: previous) as? [String: Any],
+              let after = try JSONSerialization.jsonObject(with: next) as? [String: Any],
+              var blocks = before["blocks"] as? [[String: Any]],
+              var props = blocks.first?["props"] as? [String: Any],
+              let nextBlocks = after["blocks"] as? [[String: Any]],
+              let nextProps = nextBlocks.first?["props"] as? [String: Any],
+              let ref = nextProps["mediaRef"] as? String, !ref.isEmpty,
+              ref != props["mediaRef"] as? String else { throw CoreMergeError.decoding }
+        props["mediaRef"] = ref
+        blocks[0]["props"] = props
+        before["blocks"] = blocks
+        guard NSDictionary(dictionary: before).isEqual(to: after) else { throw CoreMergeError.decoding }
+    }
+
     public func fallbackMarkdown(from document: MergeDocument?) -> String {
         let text = document?.plainText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return text.isEmpty ? "Merge content is unavailable." : text
@@ -88,7 +105,7 @@ public actor MergeArtifactEditorWorker {
             guard !entry.key.isEmpty,
                   let url = URL(string: entry.value),
                   let scheme = url.scheme?.lowercased(),
-                  ["https", "http"].contains(scheme),
+                  ["https", "http"].contains(scheme) || (try? NoteAttachmentFiles.previewUploadID(url)) != nil,
                   url.host != nil,
                   url.user == nil,
                   url.password == nil else {

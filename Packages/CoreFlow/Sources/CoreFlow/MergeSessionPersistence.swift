@@ -12,6 +12,7 @@ public struct MergeSessionSnapshot: Codable, Equatable, Sendable {
     public var jobID: String?
     public var lastStatus: MergeJobStatus?
     public var lastErrorCode: String?
+    public var pendingMedia: String?
     public var artifactID: String?
     public var commitRequest: MergeCommitRequest?
     public var committedAssetID: String?

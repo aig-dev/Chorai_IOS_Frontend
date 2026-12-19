@@ -27,6 +27,7 @@ struct SignInView: View {
     @State private var attemptID: UUID?
     @State private var alertMessage = ""
     @State private var showTabBar = false
+    @State private var showDeletionStatus = false
     @State private var showChooseInterests = false
 
     // 认证管理器
@@ -40,10 +41,10 @@ struct SignInView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 28) {
-                    AuthEntryHeading(title: "Welcome back", subtitle: "Enter your email and password")
+                VStack(spacing: 20) {
+                    AuthEntryHeading(title: "Welcome back", subtitle: "Use your email or phone number and password")
                     VStack(spacing: 14) {
-                        TextField("Email", text: $usernameEmail)
+                        TextField("Email or phone number", text: $usernameEmail)
                             .keyboardType(.emailAddress)
                             .textContentType(.username)
                             .textInputAutocapitalization(.never)
@@ -97,7 +98,7 @@ struct SignInView: View {
                     AuthProviderButtons(google: signInWithGoogle, apple: signInWithApple, disabled: isSigningIn)
                 }
                 .padding(.horizontal, 22)
-                .padding(.top, 26)
+                .padding(.top, 18)
                 .padding(.bottom, 24)
             }
             .onChange(of: alertMessage) { message in
@@ -108,11 +109,25 @@ struct SignInView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            AuthPrimaryButton(title: "Sign in", isLoading: isSigningIn,
-                              enabled: canSubmit, loadingTitle: "Signing in…",
-                              identifier: "signin.submit", action: signIn)
-                .padding(.horizontal, 22).padding(.top, 10).padding(.bottom, 12)
-                .background(ChoraiTheme.background)
+            VStack(spacing: 0) {
+                AuthPrimaryButton(title: "Sign in", isLoading: isSigningIn,
+                                  enabled: canSubmit, loadingTitle: "Signing in…",
+                                  identifier: "signin.submit", action: signIn)
+                Button {
+                    password = ""
+                    focusedField = nil
+                    showDeletionStatus = true
+                } label: {
+                    Text("Check deletion status")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .disabled(isSigningIn)
+                .accessibilityIdentifier("signin.deletion-status")
+            }
+            .padding(.horizontal, 22).padding(.top, 8)
+            .background(ChoraiTheme.background)
         }
         .authEntryPage()
         .navigationTitle("chorai")
@@ -134,6 +149,9 @@ struct SignInView: View {
                 .font(.subheadline)
                 .accessibilityIdentifier("signin.sign-up")
             }
+        }
+        .navigationDestination(isPresented: $showDeletionStatus) {
+            AccountDeletionView(intent: .status)
         }
         .navigationDestination(isPresented: $showTabBar) { TabBarView() }
         .navigationDestination(isPresented: $showChooseInterests) { ChooseInterestsView() }
@@ -159,12 +177,17 @@ struct SignInView: View {
     }
 
     private var isSigningIn: Bool { attemptID != nil }
-    private var canSubmit: Bool { isValidEmail(usernameEmail) && !password.isEmpty }
+    private var account: String { usernameEmail.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSubmit: Bool {
+        let digits = account.filter { !" -()".contains($0) }
+        let phone = digits.range(of: #"^(\+[0-9]{8,15}|1[0-9]{10})$"#, options: .regularExpression) != nil
+        return (isValidEmail(account) || phone) && !password.isEmpty
+    }
 
     private func signIn() {
         guard canSubmit, let id = beginAttempt() else { return }
-        let publisher = authEntryOverrides?.login(usernameEmail, password)
-            ?? authManager.login(email: usernameEmail, password: password)
+        let publisher = authEntryOverrides?.login(account, password)
+            ?? authManager.login(identifier: account, password: password)
         performLogin(publisher, attempt: id)
     }
 
@@ -174,10 +197,7 @@ struct SignInView: View {
         let prefix = account == "A" ? "CHORAI_UI_TEST_" : "CHORAI_UI_TEST_TARGET_"
         guard let phone = environment[prefix + "PHONE"], let password = environment[prefix + "PASSWORD"],
               let id = beginAttempt() else { return }
-        let publisher = NetworkManager.shared.loginForPhoneUITest(phone: phone, password: password)
-            .receive(on: DispatchQueue.main)
-            .handleEvents(receiveOutput: { authManager.saveUserSession($0) })
-            .eraseToAnyPublisher()
+        let publisher = authManager.login(identifier: phone, password: password)
         performLogin(publisher, attempt: id)
     }
     #endif
@@ -298,6 +318,7 @@ struct SignInView: View {
                 "PRODUCT_ACCESS_REQUIRED",
                 "FORBIDDEN",
                 "ACCOUNT_DISABLED",
+                "ACCOUNT_DELETION_PENDING",
                 "RATE_LIMIT_EXCEEDED",
                 "SERVICE_UNAVAILABLE",
                 "DATABASE_ERROR",
@@ -448,7 +469,7 @@ struct SignInView_Previews: PreviewProvider {
     }
 }
 
-private struct SignInFieldSurface: ViewModifier {
+struct SignInFieldSurface: ViewModifier {
     var isFocused = false
 
     func body(content: Content) -> some View {

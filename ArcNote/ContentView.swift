@@ -35,7 +35,13 @@ struct ContentView: View {
             } else if authManager.isAuthenticated || authManager.canOpenLocalNotes {
                 authenticatedView
             } else {
-                NavigationStack { loginView }
+                NavigationStack {
+                    if let notice = authManager.deletionNotice {
+                        AccountDeletionReceiptView(notice: notice) { authManager.deletionNotice = nil }
+                    } else {
+                        loginView
+                    }
+                }
             }
         }
         .onAppear {
@@ -66,7 +72,7 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showReauthentication) { NavigationStack { SignInView() } }
         .onChange(of: authManager.sessionPhase) { phase in
-            if phase == .verified { showReauthentication = false }
+            if phase == .verified || phase == .signedOut { showReauthentication = false }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("NoteSyncSignIn"))) { _ in
             showReauthentication = true
@@ -304,12 +310,10 @@ class AppleSignInDelegate: NSObject, ASAuthorizationControllerDelegate {
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
-        print("Apple授权成功回调")
         completion(.success(authorization))
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
-        print("Apple授权失败回调: \(error.localizedDescription)")
         completion(.failure(error))
     }
 }

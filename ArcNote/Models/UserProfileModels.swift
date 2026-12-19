@@ -104,17 +104,28 @@ final class UserProfileManager: ObservableObject {
 
     private init() {}
 
+    func resetSession() {
+        cancellables.removeAll()
+        userProfile = nil
+        creditBalance = nil
+        isLoading = false
+        isCreditLoading = false
+        error = nil
+    }
+
     var creditTotal: Int {
         creditBalance?.balance ?? 0
     }
 
     // 获取用户资料
     func fetchUserProfile(actorId: String) {
+        let generation = AuthManager.shared.sessionGeneration
         isLoading = true
         error = nil
 
         NetworkManager.shared.getUserProfile(actorId: actorId) { [weak self] result in
             DispatchQueue.main.async {
+                guard generation == AuthManager.shared.sessionGeneration else { return }
                 self?.isLoading = false
 
                 switch result {
@@ -137,12 +148,14 @@ final class UserProfileManager: ObservableObject {
 
     // 获取当前用户资料
     func fetchCurrentUserProfile() {
+        let generation = AuthManager.shared.sessionGeneration
         isLoading = true
         error = nil
         fetchCurrentUserCredit()
 
         NetworkManager.shared.getCurrentUserProfile { [weak self] result in
             DispatchQueue.main.async {
+                guard generation == AuthManager.shared.sessionGeneration else { return }
                 self?.isLoading = false
 
                 switch result {
@@ -184,6 +197,7 @@ final class UserProfileManager: ObservableObject {
             return
         }
 
+        let generation = AuthManager.shared.sessionGeneration
         NetworkManager.shared.updateUserProfile(
             username: username,
             bio: bio,
@@ -191,6 +205,7 @@ final class UserProfileManager: ObservableObject {
             birthday: birthday
         ) { [weak self] result in
             DispatchQueue.main.async {
+                guard generation == AuthManager.shared.sessionGeneration else { return }
                 switch result {
                 case .success(let response):
                     if response.success {

@@ -7,6 +7,7 @@ struct SparkContinuationView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var systemDynamicTypeSize
     @StateObject private var store: SparkSessionStore
+    @StateObject private var consent = AIConsentFlow()
     @StateObject private var likeStore: CardLikeStore
     @State private var showPopupMenu = false
     @State private var currentMenuCard: UserCard?
@@ -241,7 +242,15 @@ struct SparkContinuationView: View {
                 UserProfileView(actorId: actorID)
             }
         }
+        .aiProcessingSheet(consent)
         .task {
+            if allowsNetworkNavigation {
+                let flow = consent
+                store.requestAIProcessing = { [weak flow] completion in
+                    guard let flow else { completion(false); return }
+                    Task { await flow.request(completion) }
+                }
+            }
             store.start()
             guard presentationRevision == 0 else { return }
             // iOS 26 can retain the pushed destination snapshot when a fast

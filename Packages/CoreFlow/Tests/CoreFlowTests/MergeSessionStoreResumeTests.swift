@@ -3,6 +3,25 @@ import XCTest
 
 @MainActor
 final class MergeSessionStoreResumeTests: XCTestCase {
+    func testPendingAICreateWaitsForExplicitRetryAcrossRelaunchAndReconnect() async {
+        let service = MockCoreMergeService(requiresAIProcessingChoice: true)
+        let persistence = InMemoryMergeSessionPersistence()
+        let snapshot = makeMergeSnapshot(createKey: "pending-AI")
+        persistence.seed(snapshot)
+        await service.enqueueCreate(.success(makeMergeJob(status: .artifactReady, artifactID: "artifact_1")))
+        await service.enqueueArtifact(.success(makeMergeArtifact()))
+        let store = makeStore(service: service, persistence: persistence)
+        store.start()
+        store.resume()
+        XCTAssertEqual(store.phase, .paused(.interrupted))
+        let before = await service.createCalls
+        XCTAssertTrue(before.isEmpty)
+        store.retry()
+        await waitForMergeStore { store.phase == .ready }
+        let after = await service.createCalls
+        XCTAssertEqual(after, [snapshot.createRequest])
+    }
+
     func testPendingCreateRelaunchReplaysExactPersistedRequest() async {
         let service = MockCoreMergeService()
         let persistence = InMemoryMergeSessionPersistence()
@@ -313,6 +332,62 @@ final class MergeSessionStoreResumeTests: XCTestCase {
         await sleeper.resumeNext()
     }
 
+    func testPendingMediaIdentifiesTheFrozenUnitAfterRelaunchAndDropsUntrustedValues() async throws {
+        let code = "MEDIA_UNDERSTANDING_UNAVAILABLE"
+        for raw in ["src_02/unit_004", "src_00/unit_001", "src_02/unit_000",
+                    "src_02/unit_004\n", "src_02/other", "src_2/unit_004", "private material"] {
+            let service = MockCoreMergeService()
+            let persistence = InMemoryMergeSessionPersistence()
+            persistence.seed(makeMergeSnapshot(jobID: "job_1", status: .planned))
+            let failed = MergeJob(jobID: "job_1", status: .failed, capability: "auto", selectedCapability: nil,
+                planScore: nil, artifactID: nil, latestCommit: nil, failureStage: nil, errorCode: code,
+                failureReason: nil, pendingMedia: raw)
+            await service.enqueueJob(.success(failed))
+            let store = makeStore(service: service, persistence: persistence)
+            store.start()
+            await waitForMergeStore { store.phase == .failed(.server(code: code)) }
+            let reopened = makeStore(service: service, persistence: persistence)
+            reopened.start()
+            XCTAssertTrue(reopened.needsImageAnalysis)
+            let expected = raw == "src_02/unit_004"
+            XCTAssertEqual(reopened.activeSnapshot?.pendingMedia, expected ? raw : nil)
+            XCTAssertEqual(reopened.pendingImage?.source, expected ? 2 : nil)
+            XCTAssertEqual(reopened.pendingImage?.unit, expected ? 4 : nil)
+        }
+    }
+
+    func testUnconfirmedImageRelaunchChecksOnlyTheOriginalJobEvenAfterMissingRead() async throws {
+        for status: MergeJobStatus in [.planned, .generating] {
+            let service = MockCoreMergeService()
+            let persistence = InMemoryMergeSessionPersistence()
+            let original = makeMergeSnapshot(jobID: "job_1", status: status)
+            persistence.seed(original)
+            await service.enqueueJob(.success(makeMergeJob(status: status, errorCode: "IMAGE_RESULT_UNCONFIRMED")))
+            await service.enqueueJob(.failure(.notFound))
+            let store = makeStore(service: service, persistence: persistence)
+            store.start()
+            await waitForMergeStore { store.phase == .paused(.notFound) }
+            XCTAssertTrue(store.isAwaitingOriginalResult)
+            XCTAssertEqual(store.activeSnapshot?.lastErrorCode, "IMAGE_RESULT_UNCONFIRMED")
+            await service.enqueueCreate(.failure(.offline))
+            store.retryGeneration()
+            XCTAssertEqual(store.activeSnapshot?.createRequest, original.createRequest)
+            store.suspend(reason: nil)
+
+            await service.enqueueJob(.success(makeMergeJob(status: .artifactReady, artifactID: "artifact_1")))
+            await service.enqueueArtifact(.success(makeMergeArtifact()))
+            let reopened = makeStore(service: service, persistence: persistence)
+            reopened.start()
+            await waitForMergeStore { reopened.phase == .ready }
+            let calls = await service.createCalls
+            let jobs = await service.jobCalls
+            XCTAssertTrue(calls.isEmpty)
+            XCTAssertEqual(jobs, ["job_1", "job_1", "job_1"])
+            XCTAssertNil(reopened.activeSnapshot?.lastErrorCode)
+            XCTAssertEqual(reopened.activeSnapshot?.createRequest, original.createRequest)
+        }
+    }
+
     func testUnconfirmedTextResultReopensTheOriginalJobWithoutAnotherCreation() async throws {
         let service = MockCoreMergeService()
         let persistence = InMemoryMergeSessionPersistence()
@@ -387,13 +462,12 @@ final class MergeSessionStoreResumeTests: XCTestCase {
     }
 }
 
-private func waitForPendingSleep(
-    _ sleeper: ControlledMergeSleeper,
-    timeoutIterations: Int = 500
-) async {
-    for _ in 0..<timeoutIterations {
+private func waitForPendingSleep(_ sleeper: ControlledMergeSleeper) async {
+    // A fixed number of yields can finish before MainActor schedules the poll.
+    let deadline = ContinuousClock.now + .seconds(5)
+    while ContinuousClock.now < deadline {
         if await sleeper.pendingCount > 0 { return }
-        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(10))
     }
     XCTFail("Timed out waiting for Merge poll sleep")
 }

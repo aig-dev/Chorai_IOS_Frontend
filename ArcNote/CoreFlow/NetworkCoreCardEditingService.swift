@@ -146,6 +146,7 @@ struct NetworkCoreCardEditingService: Sendable {
                     targetCardID: item.targetAssetId,
                     title: item.title ?? "Related note",
                     noteLinkID: item.linkId,
+                    isMergeLink: item.linkType == "MERGED",
                     previewHTML: item.content,
                     authorName: item.author?.userName,
                     authorAvatarURL: item.author?.avatar

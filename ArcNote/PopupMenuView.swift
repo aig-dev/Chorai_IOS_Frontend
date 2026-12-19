@@ -419,16 +419,14 @@ struct ScaleModifier: ViewModifier {
 
 // MARK: - PopupMenu Layout Type
 enum PopupMenuLayout {
-    case grid2x2    // 当前布局：Spark, Share, Link, View
+    case grid2x2    // Community actions, including Merge
     case grid3x3    // 新布局：Edit, Spark, Merge, Private, Share, Link, Root, Remove, Pin
-    case grid3x2    // 新布局：View, Spark, Share, Link, Root, Pin
+    case grid3x2    // Saved note actions, including Merge
 
     var rowCount: Int {
         switch self {
-        case .grid2x2:
-            return 2
-        case .grid3x3, .grid3x2:
-            return 3
+        case .grid2x2, .grid3x3: return 3
+        case .grid3x2: return 4
         }
     }
 }
@@ -658,6 +656,7 @@ struct PopupMenuOverlay: View {
         switch layout {
         case .grid2x2:
             nativeAction("Spark", systemImage: "sparkles", enabled: isSparkEnabled, action: sparkCard)
+            nativeAction("Merge", systemImage: "square.stack.3d.up", action: mergeCard)
             if isOwnCard {
                 nativeAction("Share", systemImage: "square.and.arrow.up", action: shareCard)
             } else {
@@ -675,10 +674,7 @@ struct PopupMenuOverlay: View {
                     onNavigate(.editor(card.id))
                 }
                 nativeAction("Spark", systemImage: "sparkles", enabled: isSparkEnabled, action: sparkCard)
-                nativeAction("Merge", systemImage: "square.stack.3d.up") {
-                    guard let card = cardData else { return }
-                    onNavigate(.merge(card.id))
-                }
+                nativeAction("Merge", systemImage: "square.stack.3d.up", action: mergeCard)
                 nativeAction("Share", systemImage: "square.and.arrow.up", action: shareCard)
                 nativeAction("Link", systemImage: "link", action: linkCard)
                 nativeAction("Root", systemImage: "arrow.triangle.branch") {
@@ -701,6 +697,7 @@ struct PopupMenuOverlay: View {
                 onNavigate(.detail(card.id))
             }
             nativeAction("Spark", systemImage: "sparkles", enabled: isSparkEnabled, action: sparkCard)
+            nativeAction("Merge", systemImage: "square.stack.3d.up", action: mergeCard)
             nativeAction("Share", systemImage: "square.and.arrow.up", action: shareCard)
             nativeAction("Link", systemImage: "link", action: linkCard)
             nativeAction("Root", systemImage: "arrow.triangle.branch") {
@@ -727,6 +724,12 @@ struct PopupMenuOverlay: View {
         }
         .disabled(!enabled)
         .accessibilityIdentifier("popup-menu.item.\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
+    }
+
+    private func mergeCard() {
+        guard let cardID = cardData?.id else { return }
+        isPresented = false
+        onNavigate(.merge(cardID))
     }
 
     private func linkCard() {
@@ -790,6 +793,7 @@ struct PopupMenuOverlay: View {
                         }
                     })
                 }
+                MenuButton(icon: "menu_merge", text: "Merge", color: ChoraiTheme.gold, onTap: mergeCard)
             }
         case .grid3x3:
             VStack(spacing: 15) {
@@ -919,6 +923,7 @@ struct PopupMenuOverlay: View {
                         onTap: reportCard
                     )
                 }
+                MenuButton(icon: "menu_merge", text: "Merge", color: ChoraiTheme.gold, onTap: mergeCard)
             }
         }
     }

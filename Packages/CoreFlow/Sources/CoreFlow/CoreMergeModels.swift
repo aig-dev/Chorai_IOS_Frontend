@@ -269,6 +269,15 @@ public struct MergeJob: Codable, Equatable, Identifiable, Sendable {
     public let failureStage: String?
     public let errorCode: String?
     public let failureReason: String?
+    public let pendingMedia: String?
+
+    static func imagePosition(_ raw: String?) -> (source: Int, unit: Int)? {
+        guard let raw, raw.utf8.count == 15,
+              raw.range(of: #"\Asrc_[0-9]{2}/unit_[0-9]{3}\z"#, options: .regularExpression) != nil,
+              let source = Int(raw.dropFirst(4).prefix(2)), source > 0,
+              let unit = Int(raw.suffix(3)), unit > 0 else { return nil }
+        return (source, unit)
+    }
 
     public init(
         jobID: String,
@@ -280,7 +289,8 @@ public struct MergeJob: Codable, Equatable, Identifiable, Sendable {
         latestCommit: MergeCommitSummary?,
         failureStage: String?,
         errorCode: String?,
-        failureReason: String?
+        failureReason: String?,
+        pendingMedia: String? = nil
     ) {
         self.jobID = jobID
         self.status = status
@@ -292,6 +302,8 @@ public struct MergeJob: Codable, Equatable, Identifiable, Sendable {
         self.failureStage = failureStage
         self.errorCode = errorCode
         self.failureReason = failureReason
+        self.pendingMedia = status == .failed && errorCode == "MEDIA_UNDERSTANDING_UNAVAILABLE"
+            && Self.imagePosition(pendingMedia) != nil ? pendingMedia : nil
     }
 }
 
@@ -525,6 +537,7 @@ public struct MergeArtifactResponseDTO: Equatable, Sendable {
     public let document: MergeCardDocumentDTO
     public let documentJSON: Data
     public let sourceTray: [String: MergeJSONValue]
+    public let mainImageRevised: Bool
     public let alignment: [String: MergeJSONValue]
     public let presentationProjection: MergeArtifactPresentationProjection
 
@@ -602,6 +615,7 @@ public struct MergeArtifactResponseDTO: Equatable, Sendable {
             document: wire.document,
             documentJSON: documentJSON,
             sourceTray: wire.sourceTray,
+            mainImageRevised: wire.mainImageRevised ?? false,
             alignment: wire.alignment,
             presentationProjection: projection
         )
@@ -624,6 +638,7 @@ public struct MergeArtifactResponseDTO: Equatable, Sendable {
         let latestHash: String
         let document: MergeCardDocumentDTO
         let sourceTray: [String: MergeJSONValue]
+        let mainImageRevised: Bool?
         let alignment: [String: MergeJSONValue]
         let presentation: MergeArtifactPresentation?
         let presentationHash: String?
@@ -639,6 +654,7 @@ public struct MergeArtifactResponseDTO: Equatable, Sendable {
             case latestHash
             case document
             case sourceTray
+            case mainImageRevised
             case alignment
             case presentation
             case presentationHash
@@ -864,6 +880,34 @@ public struct MergeArtifact: Codable, Equatable, Identifiable, Sendable {
     public let documentJSON: Data
     public let presentationHash: String
     public let presentation: MergeArtifactPresentation
+
+    public var sourceTrayEntries: [MergeJSONValue] {
+        guard case .object(let tray) = metadata["sourceTray"],
+              case .array(let entries) = tray["entries"] else { return [] }
+        return entries
+    }
+
+    public func sourceImages(for sources: [MergeSource]) -> [String: String] {
+        var images: [String: String] = [:]
+        for entry in sourceTrayEntries {
+            guard case .object(let values) = entry,
+                  case .string(let alias) = values["sourceAlias"], alias.hasPrefix("src_"),
+                  let index = Int(alias.dropFirst(4)), index > 0, index <= sources.count,
+                  case .string(let ref) = values["mediaRef"] else { continue }
+            let id = sources[index - 1].assetID
+            if images[id] == nil { images[id] = ref }
+        }
+        return images
+    }
+
+    public var revisableMainImage: MergeBlock? {
+        guard capabilityID == "text_fusion", sourceTrayEntries.count >= 2,
+              metadata["mainImageRevised"] != .bool(true),
+              let first = document.blocks.first, first.type == "image",
+              first.properties["origin"] == .string("visual_echo"),
+              first.id?.isEmpty == false else { return nil }
+        return first
+    }
 
     public init(
         artifactID: String,

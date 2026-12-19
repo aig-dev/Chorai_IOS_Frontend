@@ -37,10 +37,10 @@ final class HomeFeatureParitySourceContractTests: XCTestCase {
         }
         XCTAssertTrue(owned.contains("(ownedState?.isPublic ?? card.isPublic) ? \"Private\" : \"Public\""))
         XCTAssertTrue(owned.contains("(ownedState?.isPinned ?? card.isPinned) ? \"Unpin\" : \"Pin\""))
-        for action in ["View", "Spark", "Share", "Link", "Root", "Report"] {
+        for action in ["View", "Spark", "Merge", "Share", "Link", "Root", "Report"] {
             XCTAssertTrue(collected.contains("nativeAction(\"\(action)\""), "Missing original collected-card action: \(action)")
         }
-        for ownerOnly in ["Edit", "Merge", "Remove", "Public", "Private", "Pin"] {
+        for ownerOnly in ["Edit", "Remove", "Public", "Private", "Pin"] {
             XCTAssertFalse(collected.contains("nativeAction(\"\(ownerOnly)\""))
         }
     }

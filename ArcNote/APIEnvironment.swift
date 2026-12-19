@@ -16,6 +16,11 @@ enum APIEnvironment: String, CaseIterable {
         "/api/v1/assets/\(assetID)/visibility"
     }
 
+    static let aiConsentPath = "/api/v1/ai-consent"
+    static func clearChatPath(_ id: String) -> String { "/api/chats/conversations/\(id)/clear" }
+
+    static let accountDeletionPath = "/api/auth/account-deletion"
+
     enum AccessRoute {
         static let preflight = "/api/auth/access-code/preflight"
         static let state = "/api/v1/access"

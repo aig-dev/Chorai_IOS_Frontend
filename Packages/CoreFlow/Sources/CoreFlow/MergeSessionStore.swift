@@ -53,11 +53,13 @@ public final class MergeSessionStore: ObservableObject {
     private(set) var statusResponseCount = 0
     private(set) var cancelledStatusResponseDiscardCount = 0
 
+    public var requiresAIProcessingChoice: Bool { service.requiresAIProcessingChoice }
+
     public var canCreate: Bool {
         canRunRemoteWork
             && phase == .selection
             && isMergeAvailable
-            && selectedSources.count >= 2
+            && (2...8).contains(selectedSources.count)
             && !isOperationInFlight
     }
 
@@ -161,7 +163,26 @@ public final class MergeSessionStore: ObservableObject {
     }
 
     public var isAwaitingOriginalResult: Bool {
-        snapshot?.lastStatus == .planned && snapshot?.lastErrorCode == "TEXT_RESULT_UNCONFIRMED"
+        guard let status = snapshot?.lastStatus else { return false }
+        return Self.awaitingReceipt(status, snapshot?.lastErrorCode)
+    }
+
+    private static func awaitingReceipt(_ status: MergeJobStatus, _ code: String?) -> Bool {
+        (status == .planned && code == "TEXT_RESULT_UNCONFIRMED")
+            || ((status == .generating || status == .planned) && code == "IMAGE_RESULT_UNCONFIRMED")
+    }
+
+    @Published public private(set) var recoveredOriginalImage = false
+    private var resumedRunningJob = false
+
+    public var needsImageAnalysis: Bool {
+        snapshot?.lastStatus == .failed && snapshot?.lastErrorCode == "MEDIA_UNDERSTANDING_UNAVAILABLE"
+    }
+
+    public var pendingImage: (source: Int, unit: Int)? {
+        guard needsImageAnalysis, let position = MergeJob.imagePosition(snapshot?.pendingMedia),
+              position.source <= selectedSources.count else { return nil }
+        return position
     }
 
     public var isProcessingDenied: Bool {
@@ -190,6 +211,9 @@ public final class MergeSessionStore: ObservableObject {
                 launch { store in
                     await store.reconcile(jobID: jobID)
                 }
+            } else if requiresAIProcessingChoice {
+                // An unresolved creation might never have reached the server.
+                phase = .paused(.interrupted)
             } else {
                 phase = .creating
                 launch { store in
@@ -218,25 +242,22 @@ public final class MergeSessionStore: ObservableObject {
             where: { $0.assetID == source.assetID }
         ) {
             selectedSources.remove(at: index)
-        } else {
+        } else if selectedSources.count < 8 {
             selectedSources.append(source)
         }
-        selectedSources = MergeSourceOrdering.ordered(
-            anchor: anchor,
-            companions: Array(selectedSources.dropFirst())
-        )
+    }
+
+    public func setSubject(assetID: String) {
+        guard canRunRemoteWork, phase == .selection,
+              let source = selectedSources.first(where: { $0.assetID == assetID }) else { return }
+        selectedSources = MergeSourceOrdering.ordered(anchor: source, companions: selectedSources)
     }
 
     public func create() {
         guard canCreate else { return }
 
-        let orderedSources = MergeSourceOrdering.ordered(
-            anchor: anchor,
-            companions: Array(selectedSources.dropFirst())
-        )
-        selectedSources = orderedSources
         let request = MergeCreateRequest(
-            sources: orderedSources,
+            sources: selectedSources,
             capability: "auto",
             idempotencyKey: idempotencyKey(),
             context: [
@@ -400,6 +421,70 @@ public final class MergeSessionStore: ObservableObject {
         return try await synchronizeArtifactDraft()
     }
 
+    private var revisingImage = false
+
+    private func isCurrentImageBase(_ base: MergeArtifact, generation: Int) -> Bool {
+        shouldAcceptAsyncResult && generation == draftLifetimeGeneration
+            && phase == .ready && snapshot?.jobID == base.jobID && snapshot?.commitRequest == nil
+            && artifact?.latestRevision == base.latestRevision && artifact?.latestHash == base.latestHash
+            && artifactDraftSyncState == .clean && artifactDraft?.pendingSave == nil
+            && artifactDraft?.documentJSON == base.documentJSON
+            && artifactDraft?.tags == CardEditingTag.normalize(base.presentation.tags)
+    }
+
+    public func previewMainImage(instruction: String) async throws -> MergeImageCandidate {
+        guard let text = MergeMainImageRequest.validatedInstruction(instruction) else {
+            throw CoreMergeError.validation(code: "invalid_image_instruction")
+        }
+        guard !revisingImage, !isOperationInFlight, phase == .ready, isNetworkAvailable,
+              shouldAcceptAsyncResult else { throw CoreMergeError.interrupted }
+        revisingImage = true
+        defer { revisingImage = false }
+        let generation = draftLifetimeGeneration
+        let base = try await flushArtifactDraft()
+        guard isCurrentImageBase(base, generation: generation),
+              let block = base.revisableMainImage?.id else { throw CoreMergeError.interrupted }
+        let key = idempotencyKey()
+        func request(_ candidate: String?) -> MergeMainImageRequest {
+            MergeMainImageRequest(baseRevision: base.latestRevision, baseHash: base.latestHash, blockId: block,
+                                  idemKey: key, instruction: text, action: candidate == nil ? "preview" : "accept",
+                                  candidateId: candidate)
+        }
+        let response = try await service.reviseMainImage(jobID: base.jobID, actorID: actorID, request: request(nil))
+        guard isCurrentImageBase(base, generation: generation) else { throw CoreMergeError.interrupted }
+        guard case let .preview(id, bytes) = response, !id.isEmpty, !bytes.isEmpty else {
+            throw CoreMergeError.decoding
+        }
+        return MergeImageCandidate(jobID: base.jobID, acceptance: request(id), image: bytes)
+    }
+
+    public func acceptMainImage(_ candidate: MergeImageCandidate) async throws {
+        let generation = draftLifetimeGeneration
+        let request = candidate.acceptance
+        guard !revisingImage, !isOperationInFlight, isNetworkAvailable,
+              let base = artifact, candidate.jobID == base.jobID,
+              request.baseRevision == base.latestRevision, request.baseHash == base.latestHash,
+              request.blockId == base.revisableMainImage?.id,
+              isCurrentImageBase(base, generation: generation) else { throw CoreMergeError.interrupted }
+        revisingImage = true
+        defer { revisingImage = false }
+        let response = try await service.reviseMainImage(jobID: base.jobID, actorID: actorID, request: request)
+        guard isCurrentImageBase(base, generation: generation) else { throw CoreMergeError.interrupted }
+        guard case let .accepted(id, revision, hash) = response, id == base.artifactID,
+              revision == base.latestRevision + 1, !hash.isEmpty else { throw CoreMergeError.decoding }
+        let latest = try await service.artifact(jobID: base.jobID)
+        guard isCurrentImageBase(base, generation: generation),
+              latest.jobID == base.jobID, latest.artifactID == id, latest.latestRevision == revision,
+              latest.latestHash == hash, latest.presentation.tags == base.presentation.tags,
+              latest.metadata["mainImageRevised"] == .bool(true) else {
+            throw CoreMergeError.conflict(code: "ARTIFACT_REVISION_CONFLICT")
+        }
+        try await editorWorker.validateImageRevision(from: base.documentJSON, to: latest.documentJSON)
+        let clean = try await editorWorker.cleanDraft(from: latest)
+        guard isCurrentImageBase(base, generation: generation) else { throw CoreMergeError.interrupted }
+        adoptServerArtifact(latest, clean: clean)
+    }
+
     public func resolveArtifactConflict(
         _ resolution: MergeArtifactConflictResolution
     ) async {
@@ -498,7 +583,7 @@ public final class MergeSessionStore: ObservableObject {
     }
 
     public func retryGeneration() {
-        guard !isProcessingDenied else { return }
+        guard !isProcessingDenied, !isAwaitingOriginalResult else { return }
         let canReplaceMissingJob: Bool
         if case .paused(.notFound) = phase,
            notFoundResource == .jobStatus {
@@ -536,6 +621,8 @@ public final class MergeSessionStore: ObservableObject {
         snapshot = replacement
         persistence.save(replacement)
         selectedSources = request.sources
+        recoveredOriginalImage = false
+        resumedRunningJob = false
         job = nil
         artifact = nil
         artifactDraft = nil
@@ -567,6 +654,10 @@ public final class MergeSessionStore: ObservableObject {
             snapshot != nil,
             !isOperationInFlight
         else {
+            return
+        }
+        if requiresAIProcessingChoice && snapshot?.jobID == nil {
+            phase = .paused(.interrupted)
             return
         }
         retry()
@@ -660,6 +751,7 @@ public final class MergeSessionStore: ObservableObject {
 
     private func restore(_ restored: MergeSessionSnapshot) {
         snapshot = restored
+        resumedRunningJob = restored.jobID != nil && restored.lastStatus?.isRunning == true
         artifactDraft = restored.artifactDraft
         if let draft = restored.artifactDraft,
            draft.pendingSave != nil {
@@ -1576,6 +1668,10 @@ public final class MergeSessionStore: ObservableObject {
             guard shouldAcceptAsyncResult, generation == draftLifetimeGeneration,
                   snapshot?.jobID == jobID else { return }
             artifact = loaded
+            if resumedRunningJob && loaded.document.blocks.contains(where: { $0.type == "image" }) {
+                recoveredOriginalImage = true
+            }
+            resumedRunningJob = false
             artifactActionError = nil
             // Merge vNext documents are titleless and the wire commit seals only
             // the artifact revision/hash. Do not revive legacy title overrides.
@@ -1684,9 +1780,15 @@ public final class MergeSessionStore: ObservableObject {
         value.jobID = current.jobID
         value.lastStatus = current.status
         // Retain only recognized recovery states, never arbitrary server text.
-        value.lastErrorCode = (current.status == .planned && current.errorCode == "TEXT_RESULT_UNCONFIRMED")
-            || (current.status == .failed && current.errorCode == "AI_PROCESSING_DENIED")
+        if value.lastErrorCode == "IMAGE_RESULT_UNCONFIRMED", current.status != .failed {
+            recoveredOriginalImage = true
+        }
+        value.lastErrorCode = Self.awaitingReceipt(current.status, current.errorCode)
+            || (current.status == .failed && (current.errorCode == "AI_PROCESSING_DENIED"
+                || current.errorCode == "MEDIA_UNDERSTANDING_UNAVAILABLE"))
             ? current.errorCode : nil
+        value.pendingMedia = value.lastErrorCode == "MEDIA_UNDERSTANDING_UNAVAILABLE"
+            && MergeJob.imagePosition(current.pendingMedia) != nil ? current.pendingMedia : nil
         value.selectedCapability = current.selectedCapability
         value.artifactID = current.artifactID ?? value.artifactID
         snapshot = value

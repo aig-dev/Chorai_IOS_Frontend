@@ -109,7 +109,7 @@ final class NativeRemediationVisualTests: XCTestCase {
         scrollTo("chora.chat.clear")
         capture("chora-chat-history")
         tap("chora.chat.clear")
-        XCTAssertTrue(app.alerts["Clear Chat History?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.alerts["Hide on This Device?"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.alerts.buttons["Hide Previous Messages"].exists)
         app.alerts.buttons["Cancel"].tap()
     }

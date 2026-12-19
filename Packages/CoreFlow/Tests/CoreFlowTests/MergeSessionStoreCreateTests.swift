@@ -3,6 +3,24 @@ import XCTest
 
 @MainActor
 final class MergeSessionStoreCreateTests: XCTestCase {
+    func testSingleAnchorNeedsAnExplicitCompanionAndStopsAtEightDistinctNotes() async {
+        let service = MockCoreMergeService()
+        await service.enqueueCapabilities(.success([makeMergeCapability()]))
+        let store = makeStore(service: service)
+        store.start()
+        await waitForMergeStore { store.phase == .selection }
+        XCTAssertEqual(store.selectedSources.map(\.assetID), ["ast_anchor"])
+        XCTAssertFalse(store.canCreate)
+        for i in 1...8 {
+            store.toggleSelection(makeMergeSource("note-\(i)"))
+            XCTAssertTrue(store.canCreate)
+            XCTAssertEqual(store.selectedSources.count, min(1 + i, 8))
+        }
+        XCTAssertEqual(store.selectedSources.map(\.assetID), ["ast_anchor"] + (1...7).map { "note-\($0)" })
+        let calls = await service.createCalls
+        XCTAssertTrue(calls.isEmpty)
+    }
+
     func testSelectionKeepsAnchorFirstAndDistinctCompanionOrder() async {
         let service = MockCoreMergeService()
         await service.enqueueCapabilities(.success([makeMergeCapability()]))
@@ -21,6 +39,41 @@ final class MergeSessionStoreCreateTests: XCTestCase {
             ["ast_anchor", "ast_a", "ast_b"]
         )
         XCTAssertTrue(store.canCreate)
+    }
+
+    func testSubjectChangesOrderWithoutChangingTheStartingNoteAndSurvivesRestart() async {
+        let service = MockCoreMergeService()
+        let persistence = InMemoryMergeSessionPersistence()
+        await service.enqueueCapabilities(.success([makeMergeCapability()]))
+        await service.enqueueCreate(.success(makeMergeJob(status: .artifactReady, artifactID: "artifact_1")))
+        await service.enqueueArtifact(.success(makeMergeArtifact()))
+        let store = makeStore(service: service, persistence: persistence)
+        store.start()
+        await waitForMergeStore { store.phase == .selection }
+        for id in ["leaf", "wing", "river"] {
+            store.toggleSelection(MergeSource(assetID: id, versionID: "v1-" + id, preview: id))
+        }
+        store.setSubject(assetID: "leaf")
+        store.setSubject(assetID: "wing")
+        store.toggleSelection(makeMergeSource("ast_anchor"))
+        store.toggleSelection(makeMergeSource("river"))
+        store.toggleSelection(makeMergeSource("river"))
+        store.setSubject(assetID: "unknown")
+        let order = ["wing", "leaf", "ast_anchor", "river"]
+        XCTAssertEqual(store.selectedSources.map(\.assetID), order)
+        store.create()
+        store.setSubject(assetID: "leaf")
+        await waitForMergeStore { store.phase == .ready }
+        let calls = await service.createCalls
+        XCTAssertEqual(calls.first?.sources.map(\.assetID), order)
+        XCTAssertEqual(calls.first?.sources.first?.versionID, "v1-wing")
+        await service.enqueueJob(.success(makeMergeJob(status: .artifactReady, artifactID: "artifact_1")))
+        await service.enqueueArtifact(.success(makeMergeArtifact()))
+        let reopened = makeStore(service: service, persistence: persistence)
+        reopened.start()
+        await waitForMergeStore { reopened.phase == .ready }
+        XCTAssertEqual(reopened.selectedSources.map(\.assetID), order)
+        XCTAssertEqual(reopened.anchor.assetID, "ast_anchor")
     }
 
     func testCreatePersistsStableRequestBeforeServiceCall() async {

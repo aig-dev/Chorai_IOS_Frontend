@@ -20,6 +20,7 @@ final class MergeArtifactDraftController: ObservableObject {
     let store: MergeSessionStore
     private let worker: MergeArtifactEditorWorker
     private let requestedDisplayURLs: [String: String]
+    private let media = NoteReaderMedia()
     private var authorizedDisplayURLs: [String: String] = [:]
     private var preservationManifest = Data()
     private var hasLosslessProjection = false
@@ -134,6 +135,30 @@ final class MergeArtifactDraftController: ObservableObject {
         tags = next
         updateProjectedDraftIdentity(tags: next)
         store.updateArtifactTags(next)
+    }
+
+    func prepareImageRevision() async -> Bool {
+        guard canAccept, store.artifact?.revisableMainImage != nil else { return false }
+        completeTag()
+        bodyModel.dismissKeyboard()
+        let action = FinalAction(kind: .image)
+        pendingFinalAction = action
+        defer { finishAction(action) }
+        guard await persistCurrentSnapshot(), pendingFinalAction?.id == action.id, !isClosing else { return false }
+        do {
+            _ = try await store.flushArtifactDraft()
+            return pendingFinalAction?.id == action.id && !isClosing
+        } catch {
+            return false
+        }
+    }
+
+    func currentMainImage() async throws -> Data {
+        guard let ref = store.artifact?.revisableMainImage?.properties["mediaRef"]?.textValue,
+              let raw = authorizedDisplayURLs[ref], let url = URL(string: raw) else {
+            throw CoreMergeError.interrupted
+        }
+        return try await media.load(url).data
     }
 
     func back(onMinimize: @escaping () -> Void) {
@@ -304,6 +329,14 @@ final class MergeArtifactDraftController: ObservableObject {
         let artifact = store.artifact
         let documentJSON = draft?.documentJSON ?? artifact?.documentJSON ?? Data()
         let projectedTags = CardEditingTag.normalize(draft?.tags ?? artifact?.presentation.tags ?? [])
+        var displayURLs = requestedDisplayURLs
+        if let artifact, let snapshot = store.activeSnapshot, snapshot.jobID == artifact.jobID {
+            let references = artifact.document.blocks.compactMap { block in
+                block.type == "image" ? block.properties["mediaRef"]?.textValue : nil
+            }
+            displayURLs.merge(media.prepareMerge(jobID: artifact.jobID, actorID: snapshot.actorID,
+                                                references: references)) { _, current in current }
+        }
         if !preservePendingTagInput { isAddingTag = false; tagInput = "" }
         projectionTask = Task { @MainActor [self] in
             let document: BlockNoteInitialDocument
@@ -311,7 +344,7 @@ final class MergeArtifactDraftController: ObservableObject {
             let manifest: Data
             do {
                 let prepared = try await worker.project(cardDocumentJSON: documentJSON,
-                    displayURLsByMediaReference: requestedDisplayURLs)
+                    displayURLsByMediaReference: displayURLs)
                 guard generation == projectionGeneration else { return }
                 manifest = draft?.preservationManifest.isEmpty == false
                     ? draft!.preservationManifest : prepared.editable.preservationManifest
@@ -344,6 +377,7 @@ final class MergeArtifactDraftController: ObservableObject {
             projectedDraftIdentity = DraftProjectionIdentity(documentJSON: documentJSON, tags: tags)
             bodyModel = BlockNoteCardEditorModel(document: document, editable: compatibility == nil,
                 initialCompatibilityBlock: compatibility,
+                localImageSource: media.source,
                 onDocumentChanged: { [weak self] in self?.documentDidChange($0, generation: generation) })
             observeBodyModel(generation: generation)
             isPreparingProjection = false
@@ -424,6 +458,7 @@ final class MergeArtifactDraftController: ObservableObject {
     func beginClosing() {
         completeTag()
         isClosing = true
+        media.retire()
         pendingFinalAction = nil
         bodyModel.controller.beginClosing()
     }
@@ -460,7 +495,7 @@ final class MergeArtifactDraftController: ObservableObject {
 
     private struct DraftProjectionIdentity: Equatable { let documentJSON: Data; let tags: [String] }
     private struct FinalAction {
-        enum Kind { case accept, back }
+        enum Kind { case accept, back, image }
         let id = UUID()
         let kind: Kind
     }

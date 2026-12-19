@@ -8,6 +8,7 @@ struct MergeArtifactEditorSurface: View {
     let onBack: () -> Void
 
     @FocusState private var isTagInputFocused: Bool
+    @State private var showingImageRevision = false
     @State private var restingViewportSlots: [RestingViewportSlot] = []
     @State private var viewportWidthsNeedingStableObservation: [CGFloat] = []
     @State private var restingViewportObservationGeneration = 0
@@ -53,6 +54,11 @@ struct MergeArtifactEditorSurface: View {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 18) {
+                            if controller.store.recoveredOriginalImage {
+                                Label("Original image recovered", systemImage: "checkmark.circle")
+                                    .font(.subheadline)
+                                    .accessibilityIdentifier("merge.image.recovered")
+                            }
                             Text("A new thought, ready for your voice.")
                                 .font(.system(.title2, design: .serif))
                             Text("Review the body and tags before keeping this insight.")
@@ -61,6 +67,15 @@ struct MergeArtifactEditorSurface: View {
                             HStack {
                                 syncState
                                 Spacer(minLength: 8)
+                                if controller.store.artifact?.revisableMainImage != nil {
+                                    Button("Revise main image") {
+                                        Task { showingImageRevision = await controller.prepareImageRevision() }
+                                    }
+                                    .font(.subheadline.weight(.medium))
+                                    .frame(minHeight: 44)
+                                    .disabled(!controller.canAccept)
+                                    .accessibilityIdentifier("merge.image.revise")
+                                }
                                 levelPill
                             }
 
@@ -70,6 +85,14 @@ struct MergeArtifactEditorSurface: View {
                             .id(ScrollTarget.editor)
 
                             tagRow
+
+                            if let artifact = controller.store.artifact {
+                                let sources = controller.store.selectedSources
+                                let images = artifact.sourceImages(for: sources)
+                                if !images.isEmpty {
+                                    MergeSourceOrder(sources: sources, images: images)
+                                }
+                            }
 
                             if controller.isConflict {
                                 conflictActions
@@ -140,6 +163,9 @@ struct MergeArtifactEditorSurface: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Merge artifact")
                 .accessibilityIdentifier("screen.merge.artifact")
+        }
+        .sheet(isPresented: $showingImageRevision) {
+            MergeImageRevisionSheet(controller: controller)
         }
         .confirmationDialog(
             "Discard Merge?",
@@ -497,6 +523,159 @@ struct MergeArtifactEditorSurface: View {
             ) {
                 controller.accept()
             }
+        }
+    }
+}
+
+private struct MergeImageRevisionSheet: View {
+    @ObservedObject var controller: MergeArtifactDraftController
+    @StateObject private var consent = AIConsentFlow()
+    @Environment(\.dismiss) private var dismiss
+    @State private var instruction = ""
+    @State private var original: UIImage?
+    @State private var preview: (candidate: MergeImageCandidate, image: UIImage)?
+    @State private var operation: Task<Void, Never>?
+    @State private var busy = false
+    @State private var failure: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if let original {
+                        comparisonImage(original, title: "Current image", id: "merge.image.original")
+                    } else if failure == nil {
+                        ProgressView("Opening image…")
+                    }
+                    if let preview {
+                        comparisonImage(preview.image, title: "Proposed image", id: "merge.image.proposed")
+                    } else {
+                        Text("Describe one change. Your writing and tags will stay the same.")
+                            .font(.subheadline)
+                        TextField("For example, bring the leaf into focus", text: $instruction, axis: .vertical)
+                            .lineLimit(2...5)
+                            .focused($focused)
+                            .textFieldStyle(.roundedBorder)
+                            .disabled(busy || failure != nil)
+                            .accessibilityIdentifier("merge.image.instruction")
+                        if !validInstruction && !instruction.isEmpty {
+                            Text("Use one line with 1–240 characters.").font(.footnote)
+                        }
+                    }
+                    if let failure {
+                        Text(failure).font(.subheadline)
+                            .accessibilityIdentifier("merge.image.failure")
+                    }
+                }
+                .padding(20)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom) {
+                if busy {
+                    ProgressView(preview == nil ? "Checking image…" : "Updating image…").padding()
+                } else if failure == nil {
+                    Button(preview == nil ? "Generate one preview" : "Use this image") {
+                        focused = false
+                        if let preview { accept(preview.candidate) } else { requestPreview() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(ChoraiTheme.accent)
+                    .foregroundStyle(ChoraiTheme.onAccent)
+                    .controlSize(.large)
+                    .accessibilityIdentifier(preview == nil ? "merge.image.preview" : "merge.image.accept")
+                    .disabled(original == nil || !validInstruction)
+                    .padding()
+                }
+            }
+            .navigationTitle("Revise main image")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(preview == nil || failure != nil ? "Cancel" : "Keep original") { dismiss() }
+                        .disabled(busy && preview != nil)
+                        .accessibilityIdentifier("merge.image.discard")
+                }
+            }
+        }
+        .interactiveDismissDisabled(busy && preview != nil)
+        .aiProcessingSheet(consent)
+        .task {
+            do {
+                let bytes = try await controller.currentMainImage()
+                original = try await decode(bytes)
+            } catch { failure = "Couldn’t open the current image. Your draft is unchanged." }
+        }
+        .onDisappear {
+            operation?.cancel()
+            consent.cancel()
+        }
+    }
+
+    private var validInstruction: Bool {
+        MergeMainImageRequest.validatedInstruction(instruction) != nil
+    }
+
+    private func comparisonImage(_ image: UIImage, title: String, id: String) -> some View {
+        VStack(alignment: .leading) {
+            Text(title).font(.caption.weight(.semibold))
+            Image(uiImage: image).resizable().scaledToFit()
+                .frame(maxWidth: .infinity, maxHeight: 230)
+                .accessibilityLabel(title)
+                .accessibilityIdentifier(id)
+        }
+    }
+
+    private func decode(_ bytes: Data) async throws -> UIImage {
+        let decoded = await Task.detached(priority: .userInitiated) { UIImage(data: bytes)?.preparingForDisplay() }.value
+        try Task.checkCancellation()
+        guard let decoded else { throw CoreMergeError.decoding }
+        return decoded
+    }
+
+    private func requestPreview() {
+        guard !busy, preview == nil, validInstruction else { return }
+        busy = true
+        let text = instruction
+        operation = Task {
+            await consent.request { allowed in
+                guard allowed, instruction == text else { busy = false; return }
+                operation = Task {
+                    defer { busy = false }
+                    do {
+                        let candidate = try await controller.store.previewMainImage(instruction: text)
+                        preview = (candidate, try await decode(candidate.image))
+                    } catch {
+                        failure = message(error, accepting: false)
+                    }
+                }
+            }
+        }
+    }
+
+    private func accept(_ candidate: MergeImageCandidate) {
+        guard !busy else { return }
+        busy = true
+        operation = Task {
+            defer { busy = false }
+            do {
+                try await controller.store.acceptMainImage(candidate)
+                dismiss()
+            } catch {
+                failure = message(error, accepting: true)
+            }
+        }
+    }
+
+    private func message(_ error: Error, accepting: Bool) -> String {
+        switch error as? CoreMergeError {
+        case .conflict:
+            return "This draft changed. Reopen the Merge to check the latest version."
+        case .forbidden, .unauthorized:
+            return "AI permission changed. Your writing is still here."
+        default:
+            return accepting ? "Couldn’t confirm the update. Reopen this Merge before editing."
+                             : "Couldn’t confirm a preview. Your draft is unchanged."
         }
     }
 }

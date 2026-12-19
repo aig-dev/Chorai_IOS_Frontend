@@ -145,7 +145,8 @@ final class CardEditorUnlinkSourceContractTests: XCTestCase {
         XCTAssertTrue(items.contains("guard seenEdges.insert(edge).inserted else"))
         XCTAssertTrue(items.contains("sourceCardID: link.sourceCardID"))
         XCTAssertTrue(items.contains("targetCardID: link.targetCardID"))
-        XCTAssertTrue(items.contains("canRemove: true"))
+        XCTAssertTrue(items.contains("canRemove: !link.isMergeLink"))
+        XCTAssertTrue(items.contains("sourceNoteID: link.isMergeLink && link.targetCardID == editingStore.cardID ? link.sourceCardID : nil"))
 
         XCTAssertTrue(remove.contains("guard bodyModel.canMutate,"))
         XCTAssertTrue(remove.contains("!isBusy,"))

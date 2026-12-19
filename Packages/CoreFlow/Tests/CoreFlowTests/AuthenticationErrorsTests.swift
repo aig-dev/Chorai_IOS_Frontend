@@ -86,6 +86,13 @@ final class AuthenticationErrorsTests: XCTestCase {
         XCTAssertNil(APIErrorPayload.decode(from: data, statusCode: 200))
     }
 
+    func testPendingAccountSignInPointsToExplicitStatusCheck() {
+        XCTAssertEqual(
+            AuthenticationErrorPresentation.signInMessage(statusCode: 403, errorCode: "ACCOUNT_DELETION_PENDING"),
+            "Account deletion requested. Check deletion status to see if you can restore your account."
+        )
+    }
+
     func testSignInPresentationMapsKnownFailureReasons() {
         XCTAssertEqual(
             AuthenticationErrorPresentation.signInMessage(
@@ -128,6 +135,13 @@ final class AuthenticationErrorsTests: XCTestCase {
                 errorCode: "SERVICE_UNAVAILABLE"
             ),
             "Sign-in is temporarily unavailable. Please try again later."
+        )
+    }
+
+    func testFederatedSignupForAPendingAccountCanFindRecovery() {
+        XCTAssertEqual(
+            AuthenticationErrorPresentation.registrationMessage(statusCode: 403, errorCode: "ACCOUNT_DELETION_PENDING"),
+            "Account deletion requested. Go to Sign in and choose Check deletion status."
         )
     }
 

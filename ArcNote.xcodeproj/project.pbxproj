@@ -95,6 +95,9 @@
 		C0DEF1152F60000100000003 /* NetworkCommunityProfileService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF1152F60000100000002 /* NetworkCommunityProfileService.swift */; };
 		C0DEF1162F60000100000003 /* FollowListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF1162F60000100000002 /* FollowListView.swift */; };
 		C0DEF1172F60000100000003 /* BlockedActorsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF1172F60000100000002 /* BlockedActorsView.swift */; };
+		ADE1E7102F60000100000013 /* AccountDeletionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADE1E7102F60000100000012 /* AccountDeletionView.swift */; };
+		ADE1E7102F60000100000003 /* AccountDeletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADE1E7102F60000100000002 /* AccountDeletion.swift */; };
+		A1CA10002F60000100000003 /* AIConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CA10002F60000100000002 /* AIConsent.swift */; };
 		C0DEF1182F60000100000003 /* NetworkNotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF1182F60000100000002 /* NetworkNotificationService.swift */; };
 		C0DEF1192F60000100000003 /* ChoraProfileResponses.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF1192F60000100000002 /* ChoraProfileResponses.swift */; };
 		C0DEF1202F60000100000003 /* NetworkChoraProfileService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF1202F60000100000002 /* NetworkChoraProfileService.swift */; };
@@ -283,6 +286,9 @@
 		C0DEF1152F60000100000002 /* NetworkCommunityProfileService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkCommunityProfileService.swift; sourceTree = "<group>"; };
 		C0DEF1162F60000100000002 /* FollowListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FollowListView.swift; sourceTree = "<group>"; };
 		C0DEF1172F60000100000002 /* BlockedActorsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlockedActorsView.swift; sourceTree = "<group>"; };
+		ADE1E7102F60000100000012 /* AccountDeletionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountDeletionView.swift; sourceTree = "<group>"; };
+		ADE1E7102F60000100000002 /* AccountDeletion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountDeletion.swift; sourceTree = "<group>"; };
+		A1CA10002F60000100000002 /* AIConsent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIConsent.swift; sourceTree = "<group>"; };
 		C0DEF1182F60000100000002 /* NetworkNotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkNotificationService.swift; sourceTree = "<group>"; };
 		C0DEF1192F60000100000002 /* ChoraProfileResponses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChoraProfileResponses.swift; sourceTree = "<group>"; };
 		C0DEF1202F60000100000002 /* NetworkChoraProfileService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkChoraProfileService.swift; sourceTree = "<group>"; };
@@ -425,6 +431,9 @@
 				C0DEF1012F60000100000001 /* CoreFlow */,
 				C0DEF1162F60000100000002 /* FollowListView.swift */,
 				C0DEF1172F60000100000002 /* BlockedActorsView.swift */,
+				ADE1E7102F60000100000012 /* AccountDeletionView.swift */,
+				ADE1E7102F60000100000002 /* AccountDeletion.swift */,
+				A1CA10002F60000100000002 /* AIConsent.swift */,
 				1B9C86E62EDD59BD00C9CBBB /* MyProfileView.swift */,
 				1BEC65D32E97937400075403 /* WebView.swift */,
 				1BEC65D12E97654100075403 /* NotificationViewModel.swift */,
@@ -826,6 +835,9 @@
 				C0DEF1342F60000100000003 /* InvitationShareController.swift in Sources */,
 				C0DEF1162F60000100000003 /* FollowListView.swift in Sources */,
 				C0DEF1172F60000100000003 /* BlockedActorsView.swift in Sources */,
+				ADE1E7102F60000100000013 /* AccountDeletionView.swift in Sources */,
+				ADE1E7102F60000100000003 /* AccountDeletion.swift in Sources */,
+				A1CA10002F60000100000003 /* AIConsent.swift in Sources */,
 				C0DEF1012F60000100000005 /* FlowViews.swift in Sources */,
 				C0DEF1012F60000100000007 /* CoreShellViews.swift in Sources */,
 				1BC6B7682E4A0FE400E997B1 /* SettingsView.swift in Sources */,

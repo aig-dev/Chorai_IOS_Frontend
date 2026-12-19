@@ -630,7 +630,7 @@ final class RecentNotesSyncUITests: XCTestCase {
 // reads/writes use queue.sync; immutable configuration and SDK handles are shared.
 final class RecentNotesServer: @unchecked Sendable {
     enum RemoteChange { case changed, removed }
-    enum LibraryFixture { case activeNote, trashedNote, twoCreates, lostCreate, malformedStale }
+    enum LibraryFixture { case activeNote, trashedNote, twoCreates, lostCreate, malformedStale, accountDeletion }
 
     let actorID: String
     let token: String
@@ -808,10 +808,82 @@ final class RecentNotesServer: @unchecked Sendable {
         CFHTTPMessageCopyHeaderFieldValue(request, name as CFString)?.takeRetainedValue() as String?
     }
 
+    private var deletionID: String?
+    private var restoreCount = 0
+    var deletionRequests: Int { queue.sync { deletionID == nil ? 0 : 1 } }
+    var restorations: Int { queue.sync { restoreCount } }
+
+    private func respondToDeletion(_ connection: NWConnection, method: String, path: String,
+                                   request: CFHTTPMessage, body: Data) {
+        let proof = Self.header("X-Account-Proof", in: request)
+        let auth = Self.header("Authorization", in: request)
+        var status = ["state": "active", "account_id": actorID]
+        if let deletionID {
+            status["request_id"] = deletionID
+            status["state"] = restoreCount == 0 ? "pending" : "active"
+            status["requested_at"] = "2026-12-01T01:23:45Z"
+            status["recover_until"] = "2026-12-31T01:23:45Z"
+        }
+        let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        guard method == "POST" else { send(connection, status: 400); return }
+        switch path {
+        case "/api/auth/login":
+            guard deletionID != nil, json?["credential_type"] as? String == "phone" else {
+                send(connection, status: 400)
+                return
+            }
+            send(connection, status: 403, reason: "ACCOUNT_DELETION_PENDING")
+        case "/api/auth/account-deletion/verify":
+            guard auth == nil, proof == nil, json?["credential_type"] as? String == "phone",
+                  json?["phone"] as? String == "15500001111", json?["password"] as? String == "test" else {
+                send(connection, status: 401)
+                return
+            }
+            status["proof"] = deletionID == nil ? "request" : "restore"
+            send(connection, payload: status)
+        case "/api/auth/account-deletion":
+            guard auth == "Bearer " + token, proof == "request", deletionID == nil,
+                  let key = json?["request_id"] as? String, UUID(uuidString: key) != nil,
+                  json?["confirm"] as? Bool == true else { send(connection, status: 403); return }
+            deletionID = key
+            send(connection, payload: ["state": "pending", "account_id": actorID, "request_id": key,
+                "requested_at": "2026-12-01T01:23:45Z", "recover_until": "2026-12-31T01:23:45Z"])
+        case "/api/auth/account-deletion/restore":
+            guard auth == nil, proof == "restore", let deletionID,
+                  json?["request_id"] as? String == deletionID, json?["confirm"] as? Bool == true
+            else { send(connection, status: 403); return }
+            restoreCount += 1
+            status["state"] = "active"
+            status["restored_at"] = "2026-12-14T01:23:45Z"
+            send(connection, payload: status)
+        default: send(connection, status: 404)
+        }
+    }
+
     private func respond(_ connection: NWConnection, request: CFHTTPMessage, body: Data) {
         guard let url = CFHTTPMessageCopyRequestURL(request)?.takeRetainedValue() as URL?,
-              let method = CFHTTPMessageCopyRequestMethod(request)?.takeRetainedValue() as String?,
-              Self.header("Authorization", in: request) == "Bearer " + token else {
+              let method = CFHTTPMessageCopyRequestMethod(request)?.takeRetainedValue() as String? else {
+            send(connection, status: 400)
+            return
+        }
+        if libraryFixture == .accountDeletion {
+            switch url.path {
+            case "/api/v1/profile/me":
+                send(connection, payload: ["actor_id": actorID, "username": "Reader", "email": "reader@example.invalid",
+                    "follower_count": 0, "following_count": 0] as [String: Any])
+                return
+            case "/api/v1/profile/me/privacy":
+                send(connection, payload: ["show_email": false, "show_phone": false, "show_location": false,
+                    "show_birthday": false, "allow_follow": true, "show_follow_lists": false])
+                return
+            case "/api/auth/login", "/api/auth/account-deletion/verify", "/api/auth/account-deletion",
+                 "/api/auth/account-deletion/restore":
+                respondToDeletion(connection, method: method, path: url.path, request: request, body: body)
+                return
+            default: break
+            }
+        }
+        guard Self.header("Authorization", in: request) == "Bearer " + token else {
             send(connection, status: 401)
             return
         }
@@ -1071,6 +1143,10 @@ final class OrdinaryGoProxy: @unchecked Sendable {
     private var dropPath: String?
     private var held: (() -> Void)?
     private var holdCreateReceipt = false
+    private var disconnectOnReady = false
+    private var interruptedMerge: String?
+    private var mergeInputs: [String] = []
+    private var committedMerge: String?
     private var records = [Mutation]()
     private var readRecords = [MediaRead]()
     private struct CreateCapture {
@@ -1108,8 +1184,16 @@ final class OrdinaryGoProxy: @unchecked Sendable {
     var mediaReads: [MediaRead] { queue.sync { readRecords } }
     func verifiedFullAccess(_ actor: String) -> Bool { queue.sync { admitted.contains(actor) } }
     func setOffline(_ value: Bool) { queue.sync { offline = value } }
+    func dropFirstChatClearReceipt(_ id: String) { queue.sync { dropPath = APIEnvironment.clearChatPath(id) } }
     func dropFirstUpdateReceipt(asset: String) { queue.sync { dropPath = "/api/cards/" + asset } }
     func holdCapturedCreateReceipt() { queue.sync { holdCreateReceipt = true } }
+    func dropNextMergeReceipt(jobID: String? = nil) {
+        queue.sync { dropPath = "/api/merge/jobs" + (jobID.map { "/" + $0 + "/commit" } ?? "") }
+    }
+    func interruptReadyMerge() { queue.sync { disconnectOnReady = true } }
+    var interruptedMergeID: String? { queue.sync { interruptedMerge } }
+    var mergeSourceIDs: [String] { queue.sync { mergeInputs } }
+    var committedMergeID: String? { queue.sync { committedMerge } }
     func holdSuccessfulUpdate(asset: String) { queue.sync { holdPath = "/api/cards/" + asset } }
     func release() { queue.sync { held?(); held = nil } }
 
@@ -1189,7 +1273,9 @@ final class OrdinaryGoProxy: @unchecked Sendable {
         }
         let key = request.value(forHTTPHeaderField: "Idempotency-Key")
         let path = url.path
-        let mediaRead = method == "GET" && path.hasPrefix("/api/v1/media/") && path.hasSuffix("/content")
+        let merge = path.hasPrefix("/api/merge/jobs")
+        let mediaRead = method == "GET" && ((path.hasPrefix("/api/v1/media/") && path.hasSuffix("/content"))
+            || (merge && path.contains("/artifact/media/")))
         let mediaAsset = source.queryItems?.first(where: { $0.name == "asset_id" })?.value
         let authorized = request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer ") == true
         let mediaIndex = mediaRead ? readRecords.count : nil
@@ -1198,7 +1284,14 @@ final class OrdinaryGoProxy: @unchecked Sendable {
         }
         let card = (path == "/api/cards" || path.hasPrefix("/api/cards/")) && ["POST", "PUT", "PATCH", "DELETE"].contains(method)
         let policy = path.hasPrefix("/api/v1/assets/") && path.hasSuffix("/visibility")
-        let tracked = card || policy || (method == "POST" && path == "/api/v1/media/upload")
+        let clearsChat = method == "POST" && path.hasPrefix("/api/chats/conversations/") && path.hasSuffix("/clear")
+        let tracked = card || policy || clearsChat || (method == "POST" && path == "/api/v1/media/upload")
+            || (merge && method != "GET")
+        if method == "POST", path == "/api/merge/jobs",
+           let create = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+           let sources = create["sources"] as? [[String: String]] {
+            mergeInputs = sources.compactMap { $0["assetId"] }
+        }
         let index = tracked ? records.count : nil
         if tracked {
             var record = Mutation(key: key, method: method, digest: Data(SHA256.hash(data: body)), path: path)
@@ -1247,6 +1340,17 @@ final class OrdinaryGoProxy: @unchecked Sendable {
                 }
                 let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
                 let payload = envelope?["data"] as? [String: Any]
+                if merge, (200..<300).contains(http.statusCode), method == "POST", path.hasSuffix("/commit") {
+                    self.committedMerge = envelope?["noteAssetId"] as? String
+                }
+                if self.disconnectOnReady, merge, method == "GET", http.statusCode == 200,
+                   envelope?["status"] as? String == "ARTIFACT_READY", let id = envelope?["jobId"] as? String {
+                    self.interruptedMerge = id
+                    self.disconnectOnReady = false
+                    self.offline = true
+                    connection.cancel()
+                    return
+                }
                 if http.statusCode == 200 {
                     if path == "/api/auth/login" { self.login = data }
                     if let access = payload?["product_access"] as? [String: Any], access["status"] as? String == "allowed",
@@ -1266,6 +1370,24 @@ final class OrdinaryGoProxy: @unchecked Sendable {
                 let receipt = payload?["sync_receipt"] as? [String: Any]
                 if let index {
                     self.records[index].receipt = receipt?["operation_id"] as? String
+                    if merge, method == "POST", (200..<300).contains(http.statusCode),
+                       let jobID = envelope?["jobId"] as? String {
+                        self.records[index].receipt = jobID
+                        if self.dropPath == path {
+                            self.dropPath = nil
+                            connection.cancel()
+                            return
+                        }
+                    }
+                    if clearsChat {
+                        self.records[index].receipt = payload?["request_id"] as? String
+                        if path == self.dropPath, http.statusCode == 200,
+                           self.records[index].receipt == key, key != nil {
+                            self.dropPath = nil
+                            connection.cancel()
+                            return
+                        }
+                    }
                     if policy {
                         let current = payload?["current_policy"] as? [String: Any]
                         let write = payload?["visibility_receipt"] as? [String: Any]

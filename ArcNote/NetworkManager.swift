@@ -509,15 +509,62 @@ final class NetworkManager: ObservableObject, Sendable {
 extension NetworkManager {
 
     // MARK: 认证相关API
-    func login(email: String, password: String) -> AnyPublisher<AuthResponse, NetworkError> {
-        passwordLogin(parameters: ["email": email, "password": password])
+    /// Deletion proofs must never accompany a business request or follow a redirect.
+    func accountDeletion(_ action: AccountDeletionRequest) async throws -> AccountDeletionStatus {
+        guard let url = URL(string: baseURL + APIEnvironment.accountDeletionPath) else { throw NetworkError.invalidURL }
+        var request = URLRequest(url: url)
+        switch action {
+        case .verify(let credential):
+            request.url = url.appendingPathComponent("verify")
+            request.httpMethod = "POST"
+            request.httpBody = try JSONEncoder().encode(credential.fields)
+        case .status(let proof):
+            request.setValue(proof, forHTTPHeaderField: "X-Account-Proof")
+        case let .apply(proof, requestID, _), let .restore(proof, requestID):
+            if case let .apply(_, _, session) = action {
+                request.setValue("Bearer " + session, forHTTPHeaderField: "Authorization")
+            } else {
+                request.url = url.appendingPathComponent("restore")
+            }
+            request.httpMethod = "POST"
+            request.setValue(proof, forHTTPHeaderField: "X-Account-Proof")
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "request_id": requestID.uuidString.lowercased(), "confirm": true
+            ])
+        }
+        request.httpShouldHandleCookies = false
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let response = await session.request(request)
+            .redirect(using: Redirector(behavior: .doNotFollow))
+            .cacheResponse(using: ResponseCacher.doNotCache)
+            .serializingData().response
+        guard let code = response.response?.statusCode else { throw NetworkError.noData }
+        guard code == 200 else {
+            let error = response.data.flatMap { APIErrorPayload.decode(from: $0, statusCode: code) }
+            throw NetworkError.api(statusCode: code, code: error?.code, message: nil)
+        }
+        struct Receipt: Decodable { let success: Bool; let data: AccountDeletionStatus }
+        guard let bytes = response.value, bytes.count <= 16_384,
+              let receipt = try? JSONDecoder().decode(Receipt.self, from: bytes),
+              receipt.success, !receipt.data.accountID.isEmpty else { throw NetworkError.decodingError }
+        if receipt.data.state != .active {
+            guard let deadline = receipt.data.recoverUntil, deadline.hasSuffix("Z"),
+                  (try? Date(deadline, strategy: .iso8601)) != nil ||
+                  (try? Date(deadline, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) != nil,
+                  receipt.data.requestID != nil else { throw NetworkError.decodingError }
+        }
+        return receipt.data
     }
 
-    #if DEBUG
-    func loginForPhoneUITest(phone: String, password: String) -> AnyPublisher<AuthResponse, NetworkError> {
-        passwordLogin(parameters: ["credential_type": "phone", "phone": phone, "password": password])
+    func login(identifier: String, password: String) -> AnyPublisher<AuthResponse, NetworkError> {
+        if identifier.contains("@") {
+            return passwordLogin(parameters: ["email": identifier, "password": password])
+        }
+        return passwordLogin(parameters: ["credential_type": "phone", "phone": identifier, "password": password])
     }
-    #endif
 
     private func passwordLogin(parameters: Parameters) -> AnyPublisher<AuthResponse, NetworkError> {
         self.request(
@@ -1040,11 +1087,45 @@ extension NetworkManager {
         }
     }
 
+    func aiConsent(admission: @escaping @MainActor @Sendable () -> Bool) async throws -> AIConsentChoice {
+        let result = try await Self.firstValue(request(
+            endpoint: APIEnvironment.aiConsentPath, headers: ["Cache-Control": "no-cache"],
+            responseType: NetworkResponse<AIConsentChoice>.self, presentsError: false, admission: admission
+        ))
+        guard result?.success == true, let choice = result?.data else { throw NetworkError.decodingError }
+        return choice
+    }
+
+    func updateAIConsent(_ change: AIConsentChange,
+                         admission: @escaping @MainActor @Sendable () -> Bool) async throws -> AIConsentReceipt {
+        let result = try await Self.firstValue(request(
+            endpoint: APIEnvironment.aiConsentPath, method: .put, parameters: try encodedParameters(change),
+            responseType: NetworkResponse<AIConsentReceipt>.self, presentsError: false, admission: admission
+        ))
+        guard result?.success == true, let receipt = result?.data else { throw NetworkError.decodingError }
+        return receipt
+    }
+
+    func clearHistory(_ command: ChatClearCommand) async throws -> ChatClearReceipt {
+        let result = try await Self.firstValue(request(
+            endpoint: APIEnvironment.clearChatPath(command.conversationID), method: .post,
+            parameters: ["through_message_id": command.throughMessageID],
+            headers: ["Idempotency-Key": command.requestID.uuidString.lowercased()],
+            responseType: NetworkResponse<ChatClearReceipt>.self,
+            presentsError: false, admission: captureSessionCheck()
+        ))
+        guard result?.success == true, let receipt = result?.data, receipt.confirms(command) else {
+            throw NetworkError.decodingError
+        }
+        return receipt
+    }
+
     // MARK: 获取对话列表
     func getConversations() -> AnyPublisher<ConversationsResponse, NetworkError> {
         return self.request(
             endpoint: "/api/chats/conversations",
             method: .get,
+            headers: ["Cache-Control": "no-cache"],
             responseType: ConversationsResponse.self
         )
     }
@@ -1068,6 +1149,7 @@ extension NetworkManager {
         return self.request(
             endpoint: "/api/chats/conversations/\(conversationId)",
             method: .get,
+            headers: ["Cache-Control": "no-cache"],
             responseType: ChatDetailResponse.self
         )
     }
@@ -1085,6 +1167,7 @@ extension NetworkManager {
             method: .get,
             parameters: parameters,
             encoding: URLEncoding.default,
+            headers: ["Cache-Control": "no-cache"],
             responseType: MessagesListResponse.self
         )
     }
@@ -2404,12 +2487,20 @@ extension NetworkManager {
         .store(in: &cancellables)
     }
 
+    // Retrying an acknowledged-but-lost request must reproduce the body, including
+    // nested source keys. Avoid a second encoding of an unordered dictionary.
+    nonisolated static func mergeCommandEncoding(_ command: some Encodable) throws -> any ParameterEncoding {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return MergeRawJSONBodyEncoding(body: try encoder.encode(command))
+    }
+
     func createMergeJob(_ request: MergeCardsRequest) -> AnyPublisher<MergeJobResponse, NetworkError> {
         do {
             return self.request(
                 endpoint: "/api/merge/jobs",
                 method: .post,
-                parameters: try encodedParameters(request),
+                encoding: try Self.mergeCommandEncoding(request),
                 responseType: MergeJobResponse.self,
                 presentsError: false
             )
@@ -2453,6 +2544,21 @@ extension NetworkManager {
         }
     }
 
+    func reviseMergeMainImage(jobID: String, actorID: String,
+                              input: MergeMainImageRequest) -> AnyPublisher<MergeMainImageResponseDTO, NetworkError> {
+        let generation = AuthManager.shared.sessionGeneration
+        do {
+            return request(endpoint: "/api/merge/jobs/\(jobID)/artifact/main-image", method: .post,
+                parameters: try encodedParameters(input), responseType: MergeMainImageResponseDTO.self,
+                presentsError: false, suppressesPayloadLogging: true, admission: {
+                    let auth = AuthManager.shared
+                    return auth.canEnterProduct && auth.currentUser?.id == actorID && auth.sessionGeneration == generation
+                })
+        } catch {
+            return Fail(error: NetworkError.encodingError).eraseToAnyPublisher()
+        }
+    }
+
     func saveMergeArtifact(
         jobID: String,
         encoding: any ParameterEncoding
@@ -2476,7 +2582,7 @@ extension NetworkManager {
             return self.request(
                 endpoint: "/api/merge/jobs/\(jobId)/cancel",
                 method: .post,
-                parameters: try encodedParameters(request),
+                encoding: try Self.mergeCommandEncoding(request),
                 responseType: MergeJobResponse.self,
                 presentsError: false
             )
@@ -2705,7 +2811,7 @@ extension NetworkManager {
             return self.request(
                 endpoint: "/api/merge/jobs/\(jobId)/commit",
                 method: .post,
-                parameters: try encodedParameters(request),
+                encoding: try Self.mergeCommandEncoding(request),
                 responseType: MergeCommitResponse.self,
                 presentsError: false
             )

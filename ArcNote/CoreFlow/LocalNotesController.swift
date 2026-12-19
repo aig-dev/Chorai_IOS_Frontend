@@ -384,7 +384,7 @@ final class LocalCoreCardEditingService: CoreCardEditingServing, ObservableObjec
     func createLink(_ link: CardEditingLink) async throws -> CardEditingLink {
         let created = try await cloud.createLink(serverLink(link))
         return CardEditingLink(sourceCardID: link.sourceCardID, targetCardID: link.targetCardID,
-            title: link.title, noteLinkID: created.noteLinkID, previewHTML: link.previewHTML,
+            title: link.title, noteLinkID: created.noteLinkID, isMergeLink: created.isMergeLink, previewHTML: link.previewHTML,
             authorName: link.authorName, authorAvatarURL: link.authorAvatarURL)
     }
     func deleteLink(_ link: CardEditingLink) async throws { try await cloud.deleteLink(serverLink(link)) }
@@ -399,7 +399,7 @@ final class LocalCoreCardEditingService: CoreCardEditingServing, ObservableObjec
         return links.map { link in
             CardEditingLink(sourceCardID: link.sourceCardID == server ? cardID : link.sourceCardID,
                 targetCardID: link.targetCardID == server ? cardID : link.targetCardID,
-                title: link.title, noteLinkID: link.noteLinkID, previewHTML: link.previewHTML, authorName: link.authorName, authorAvatarURL: link.authorAvatarURL)
+                title: link.title, noteLinkID: link.noteLinkID, isMergeLink: link.isMergeLink, previewHTML: link.previewHTML, authorName: link.authorName, authorAvatarURL: link.authorAvatarURL)
         }
     }
     func backgroundAdmission() -> NoteBackgroundAdmission {
@@ -713,7 +713,7 @@ final class LocalCoreCardEditingService: CoreCardEditingServing, ObservableObjec
 
     private func serverLink(_ link: CardEditingLink) throws -> CardEditingLink {
         try CardEditingLink(sourceCardID: serverID(link.sourceCardID), targetCardID: serverID(link.targetCardID),
-            title: link.title, noteLinkID: link.noteLinkID, previewHTML: link.previewHTML, authorName: link.authorName, authorAvatarURL: link.authorAvatarURL)
+            title: link.title, noteLinkID: link.noteLinkID, isMergeLink: link.isMergeLink, previewHTML: link.previewHTML, authorName: link.authorName, authorAvatarURL: link.authorAvatarURL)
     }
 
     private func editorSnapshot(_ note: OfflineNote, savedDraft: CardEditingDraft) -> CardEditingSnapshot {

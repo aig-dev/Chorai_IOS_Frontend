@@ -11,24 +11,24 @@ struct ChoraChatHistorySection: View {
     var body: some View {
         ChoraSectionSurface(title: "Chat History", identifier: "chora.chat.section", openLayout: true) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Previous messages are hidden on this device.")
+                Text("Hide earlier messages in all chats on this device. To clear one chat across devices, open that chat.")
                     .font(.subheadline).foregroundColor(ChoraiTheme.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
                 Button(role: .destructive) { showsConfirmation = true } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "trash").resizable().aspectRatio(contentMode: .fit).frame(width: 24, height: 24)
-                        Text(didClear ? "Chat History Hidden" : "Clear Chat History").font(.body.weight(.medium))
+                        Text(didClear ? "Chat History Hidden" : "Hide on This Device").font(.body.weight(.medium))
                         Spacer()
                     }
                     .foregroundColor(.red).frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Clear Chat History")
+                .accessibilityLabel("Hide on This Device")
                 .accessibilityValue("Hides previous messages on this device")
                 .accessibilityIdentifier("chora.chat.clear")
             }
         }
-        .alert("Clear Chat History?", isPresented: $showsConfirmation) {
+        .alert("Hide on This Device?", isPresented: $showsConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Hide Previous Messages", role: .destructive) {
                 visibility.clear(actorID: humanActorID, at: now())

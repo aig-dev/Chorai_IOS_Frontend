@@ -166,7 +166,7 @@ enum NoteReaderMediaURL {
     }
 
     nonisolated static func canonical(_ ref: String) -> Bool {
-        ref.range(of: #"^med_[0-9a-f]{16}$"#, options: .regularExpression) != nil
+        ref.range(of: #"\Amed_(?:[0-9a-f]{16}|mgv1_[a-z2-7]{52})\z"#, options: .regularExpression) != nil
     }
 
     nonisolated static func target(ref: String, assetID: String, origin: URL) -> URL? {
@@ -213,6 +213,28 @@ final class NoteReaderMedia: ObservableObject {
             guard let self else { throw CancellationError() }
             return try await self.load(url)
         }
+    }
+
+    /// The editor receives only opaque local locators. Credentialed requests
+    /// are constructed here, from trusted job identity and canonical references.
+    func prepareMerge(jobID: String, actorID: String, references: [String]) -> [String: String] {
+        retire()
+        let (currentScope, generation) = currentSession()
+        guard let scope = currentScope, scope.actorID == actorID,
+              jobID.range(of: #"\Amjob_[A-Za-z0-9_-]{1,96}\z"#, options: .regularExpression) != nil,
+              let origin = URL(string: scope.environmentID) else { return [:] }
+        request = Request(content: "", contentJSON: nil, assetID: jobID, documentVersionID: nil,
+                          scope: scope, generation: generation)
+        active = UUID()
+        var locators: [String: String] = [:]
+        for ref in Set(references) where NoteReaderMediaURL.canonical(ref) {
+            guard let local = try? NoteAttachmentFiles.previewURL(uploadID: UUID().uuidString),
+                  let remote = URL(string: "/api/merge/jobs/\(jobID)/artifact/media/\(ref)",
+                                   relativeTo: origin)?.absoluteURL else { continue }
+            resources[local] = remote
+            locators[ref] = local.absoluteString
+        }
+        return locators
     }
 
     func prepare(_ request: Request) async -> BlockNoteInitialDocument? {

@@ -751,7 +751,8 @@ private struct CardEditorSessionView: View {
                 title: link.authorName ?? link.title,
                 previewHTML: link.previewHTML,
                 avatarURL: link.authorAvatarURL,
-                canRemove: true
+                canRemove: !link.isMergeLink,
+                sourceNoteID: link.isMergeLink && link.targetCardID == editingStore.cardID ? link.sourceCardID : nil
             )
         }
     }

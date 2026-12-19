@@ -51,6 +51,15 @@ struct AccountPrivacyView: View {
                 }
                 .accessibilityIdentifier("account-privacy.user-agreement")
             }
+            Section {
+                NavigationLink {
+                    AccountDeletionView(intent: .request)
+                } label: {
+                    Text("Delete account").foregroundStyle(.red).frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("account-privacy.delete-account")
+            }
+            .listRowBackground(ChoraiTheme.surface)
         }
         .scrollContentBackground(.hidden)
         .choraiPageBackground()

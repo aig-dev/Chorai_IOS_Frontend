@@ -225,8 +225,8 @@ final class NewNoteViewSourceContractTests: XCTestCase {
         XCTAssertFalse(source.contains("adoptAlreadyCreatedLink"))
         XCTAssertFalse(selection.contains("replaceLinks("))
         XCTAssertTrue(
-            source.contains("canRemove: true"),
-            "Every canonical related-note edge should expose inline unlink"
+            source.contains("canRemove: !link.isMergeLink"),
+            "Only non-Merge edges expose the manual unlink action"
         )
         let remove = try XCTUnwrap(
             Self.functionBody(

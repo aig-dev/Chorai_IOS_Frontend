@@ -28,6 +28,7 @@ struct MergeJobResponse: Codable {
     let surpriseKind: String
     let artifactId: String
     let errorCode: String?
+    let pendingMedia: String?
 }
 
 typealias MergeBlockNodeDTO = CoreFlow.MergeBlockNodeDTO
@@ -78,6 +79,15 @@ struct MergeArtifactSaveRequestDTO {
         body.append(Data("}".utf8))
         return body
     }
+}
+
+struct MergeMainImageResponseDTO: Codable {
+    let candidateId: String?
+    let mimeType: String?
+    let imageBase64: Data?
+    let artifactId: String?
+    let revision: Int?
+    let docHash: String?
 }
 
 struct MergeArtifactSaveResponse: Codable {

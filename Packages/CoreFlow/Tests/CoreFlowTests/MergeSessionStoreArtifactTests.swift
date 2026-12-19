@@ -5,6 +5,112 @@ import XCTest
 @MainActor
 final class MergeSessionStoreArtifactTests: XCTestCase {
 
+    private func imageArtifact(revision: Int = 1, body: String = "Edited body") -> MergeArtifact {
+        let ref = "med_mgv1_" + String(repeating: revision == 1 ? "b" : "c", count: 52)
+        let json = Data(#"{"blocks":[{"id":"blk_1","props":{"alignment":"center","mediaRef":"\#(ref)","origin":"visual_echo","prominence":"full","semanticRole":"evidence"},"type":"image"},{"content":[{"text":"\#(body)","type":"text"}],"id":"blk_2","type":"paragraph"}],"meta":{},"schemaVersion":"card_doc.v1"}"#.utf8)
+        let tray: [MergeJSONValue] = ["src_01", "src_02"].map {
+            .object(["sourceAlias": .string($0), "mediaRef": .string("original-" + $0)])
+        }
+        return MergeArtifact(artifactID: "artifact_1", jobID: "job_1", capabilityID: "text_fusion", outputKind: .document,
+            document: .init(schemaVersion: "card_doc.v1", title: nil, subtitle: nil, blocks: [
+                .init(id: "blk_1", type: "image", content: [], properties: ["origin": .string("visual_echo"), "mediaRef": .string(ref)], children: [])
+            ], metadata: [:]), fragments: [],
+            metadata: ["sourceTray": .object(["entries": .array(tray)]), "mainImageRevised": .bool(revision > 1)],
+            latestRevision: revision, latestHash: "image-\(revision)", documentJSON: json,
+            presentationHash: "presentation-1", presentation: .init(schemaVersion: "merge_artifact_presentation.v1", tags: ["Field"], rate: 2))
+    }
+
+    private func imageStore(_ service: MockCoreMergeService,
+                            worker: MergeArtifactEditorWorker = .init()) async -> MergeSessionStore {
+        let persistence = InMemoryMergeSessionPersistence()
+        persistence.seed(makeMergeSnapshot(jobID: "job_1", status: .artifactReady))
+        await service.enqueueJob(.success(makeMergeJob(status: .artifactReady, artifactID: "artifact_1")))
+        await service.enqueueArtifact(.success(imageArtifact()))
+        let store = makeStore(service: service, persistence: persistence, sleeper: ControlledMergeSleeper(),
+                              keys: MergeKeySequence(["first", "second", "third"]), editorWorker: worker)
+        store.start()
+        await waitForMergeStore { store.phase == .ready }
+        return store
+    }
+
+    func testDiscardedPreviewIsReadOnlyAndAcceptanceUsesTheExactSecondCandidate() async throws {
+        let service = MockCoreMergeService()
+        let store = await imageStore(service)
+        let original = store.artifactDraft
+        XCTAssertEqual(store.artifact?.sourceImages(for: store.selectedSources).count, 2)
+        for id in ["a", "b"] { await service.enqueueImage(.success(.preview(id, Data([1])))) }
+        await service.enqueueImage(.success(.accepted("artifact_1", 2, "image-2")))
+        await service.enqueueArtifact(.success(imageArtifact(revision: 2)))
+        _ = try await store.previewMainImage(instruction: "Leaf")
+        XCTAssertEqual(store.artifactDraft, original)
+        let candidate = try await store.previewMainImage(instruction: "  Leaf  ")
+        XCTAssertEqual(store.artifactDraft, original)
+        try await store.acceptMainImage(candidate)
+        XCTAssertEqual(store.artifactDraft?.documentJSON, imageArtifact(revision: 2).documentJSON)
+        XCTAssertEqual(store.artifactDraft?.tags, original?.tags)
+        XCTAssertNil(store.artifact?.revisableMainImage)
+        let calls = await service.imageCalls
+        XCTAssertEqual(calls.map(\.action), ["preview", "preview", "accept"])
+        XCTAssertEqual(calls.map(\.idemKey), ["first", "second", "second"])
+        XCTAssertEqual(calls.map(\.candidateId), [nil, nil, "b"])
+        XCTAssertTrue(calls.allSatisfy { $0.baseRevision == 1 && $0.baseHash == "image-1" && $0.instruction == "Leaf" })
+    }
+
+    func testImageFailureInvalidInstructionAndStaleResponseDoNotReplaceDraft() async throws {
+        let service = MockCoreMergeService()
+        let store = await imageStore(service)
+        let original = store.artifactDraft
+        await service.enqueueImage(.failure(.timeout))
+        await service.enqueueImage(.success(.preview("b", Data([1]))))
+        await service.enqueueImage(.failure(.conflict(code: "ARTIFACT_REVISION_CONFLICT")))
+        for text in ["  ", "two\nlines", String(repeating: "🌱", count: 241), "Leaf"] {
+            do { _ = try await store.previewMainImage(instruction: text); XCTFail("Expected rejection") } catch { }
+        }
+        let candidate = try await store.previewMainImage(instruction: "Leaf")
+        do { try await store.acceptMainImage(candidate); XCTFail("Expected revision conflict") } catch { }
+        XCTAssertEqual(store.artifactDraft, original)
+        XCTAssertEqual(store.artifact?.latestRevision, 1)
+        let calls = await service.imageCalls
+        XCTAssertEqual(calls.map(\.action), ["preview", "preview", "accept"])
+    }
+
+    func testAReadbackWithDifferentBodyCannotBeAdoptedAsAnImageEdit() async throws {
+        let service = MockCoreMergeService()
+        let store = await imageStore(service)
+        let original = store.artifactDraft
+        await service.enqueueImage(.success(.preview("candidate", Data([1]))))
+        await service.enqueueImage(.success(.accepted("artifact_1", 2, "image-2")))
+        await service.enqueueArtifact(.success(imageArtifact(revision: 2, body: "A different draft")))
+        let candidate = try await store.previewMainImage(instruction: "Leaf")
+        do { try await store.acceptMainImage(candidate); XCTFail("Expected changed body to fail") }
+        catch { XCTAssertEqual(error as? CoreMergeError, .decoding) }
+        XCTAssertEqual(store.artifactDraft, original)
+        XCTAssertEqual(store.artifact?.latestRevision, 1)
+    }
+
+    func testMainImageCannotReplaceEditsDuringReadbackOrAfterRetirement() async throws {
+        for retire in [true, false] {
+            let gate = CanonicalDraftExecutionGate()
+            let worker = MergeArtifactEditorWorker(beforeWork: { await gate.wait($0) })
+            let service = MockCoreMergeService()
+            let store = await imageStore(service, worker: worker)
+            await service.enqueueImage(.success(.preview("candidate", Data([1]))))
+            await service.enqueueImage(.success(.accepted("artifact_1", 2, "image-2")))
+            await service.enqueueArtifact(.success(imageArtifact(revision: 2)))
+            let candidate = try await store.previewMainImage(instruction: "Leaf")
+            gate.blocked = true
+            gate.entered = false
+            let task = Task { try await store.acceptMainImage(candidate) }
+            await waitForMergeStore { gate.entered }
+            if retire { store.beginLocalEditorDrain() }
+            else { store.updateArtifactTags(["Later"]) }
+            gate.open()
+            do { try await task.value; XCTFail("Stale response") } catch { }
+            XCTAssertEqual(store.artifactDraft?.tags, retire ? ["Field"] : ["Later"])
+            XCTAssertEqual(store.artifact?.latestRevision, 1)
+        }
+    }
+
     func testInitialCanonicalPreparationWaitsAndRetirementRejectsItsLateResult() async {
         let gate = CanonicalDraftExecutionGate()
         gate.blocked = true

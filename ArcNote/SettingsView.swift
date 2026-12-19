@@ -15,6 +15,7 @@ extension View {
 struct SettingsView: View {
     @Environment(\.presentationMode) var presentationMode
     @State private var showLogoutAlert = false
+    @State private var navigateToAIProcessing = false
     @State private var navigateToAccountDetails = false
     @State private var navigateToEditProfile = false
     @State private var navigateToChoraProfile = false
@@ -57,6 +58,9 @@ struct SettingsView: View {
                 }
                 SettingsRow(imageName: "account", title: "Account & Privacy", accessibilityIdentifier: "settings.account-privacy") {
                     navigateToAccountDetails = true
+                }
+                SettingsRow(imageName: "bot", title: "AI processing", accessibilityIdentifier: "settings.ai-processing") {
+                    navigateToAIProcessing = true
                 }
             }
             .listRowBackground(ChoraiTheme.surface)
@@ -115,6 +119,9 @@ struct SettingsView: View {
             }
         } message: {
             Text("Are you sure you want to log out?")
+        }
+        .navigationDestination(isPresented: $navigateToAIProcessing) {
+            AIProcessingSettings()
         }
         .navigationDestination(isPresented: $navigateToAccountDetails) {
             AccountPrivacyView()

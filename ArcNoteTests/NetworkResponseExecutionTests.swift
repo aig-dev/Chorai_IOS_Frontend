@@ -7,8 +7,382 @@ import os
 
 @MainActor
 final class NetworkResponseExecutionTests: XCTestCase {
+    private func waitForDeletionRequest(_ fixture: HTTPFixture, at index: Int) async throws -> URLRequest {
+        for _ in 0..<200 {
+            if fixture.count > index { return fixture.request(at: index) }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw URLError(.timedOut)
+    }
+
+    private func signInForDeletion(_ id: String) {
+        AuthManager.shared.saveUserSession(AuthResponse(success: true, message: nil, data: AuthResponseData(
+            token: "token-" + id,
+            user: User(id: id, username: "Reader", email: "", avatar: nil, bio: nil, credit: 0,
+                       createdAt: "2026-01-01T00:00:00Z"),
+            isNewUser: false,
+            productAccess: AccessState(mode: "private_beta", status: "allowed", scope: "product_full", reasonCode: nil))))
+    }
+
+    private func aiStatus(revision: Int = 0, enabled: Bool = false, pending: Bool = false, stale: Bool = false) -> String {
+        let digest = String(repeating: "a", count: 64)
+        let acceptedDigest = stale ? String(repeating: "b", count: 64) : digest
+        return #"""
+        {"success":true,"data":{"notice":{"available":true,"title":"AI processing","summary":"A controlled notice","digest":"\#(digest)","data_categories":["Notes"],"receivers":[{"id":"local","name":"Test model","policy_url":"https://policy.example.org/"}]},"state":{"decision_id":"test","revision":\#(revision),"enabled":\#(enabled),"notice_digest":"\#(acceptedDigest)"},"effective":\#(enabled && !pending),"needs_reconsent":false,"pending":\#(pending)}}
+        """#
+    }
+
+    func testAIConsentRequiresFreshMatchingDecisionAndNeverResendsOnRefresh() async throws {
+        signInForDeletion("act_ai")
+        defer { AuthManager.shared.invalidateLocalSession() }
+        let fixture = HTTPFixture()
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        network.setAuthToken("synthetic")
+        let flow = AIConsentFlow(network: network)
+        var sent = 0
+        for (index, response) in [aiStatus(revision: 1, enabled: true, pending: true),
+                                  aiStatus(revision: 2, enabled: true, stale: true),
+                                  aiStatus(revision: 3, enabled: true)].enumerated() {
+            let check = Task { await flow.request { if $0 { sent += 1 } } }
+            let wire = try await waitForDeletionRequest(fixture, at: index)
+            XCTAssertEqual(wire.url?.path, "/api/v1/ai-consent")
+            fixture.respond(response, at: index)
+            await check.value
+            XCTAssertEqual(sent, index == 2 ? 1 : 0)
+            flow.cancel()
+        }
+        let check = Task { await flow.request { if $0 { sent += 1 } } }
+        _ = try await waitForDeletionRequest(fixture, at: 3)
+        signInForDeletion("act_other")
+        fixture.respond(aiStatus(revision: 3, enabled: true), at: 3)
+        await check.value
+        XCTAssertEqual(sent, 1)
+    }
+
+    func testMissingNoticeBlocksNewGrantButAllowsWithdrawal() async throws {
+        signInForDeletion("act_missing_notice")
+        defer { AuthManager.shared.invalidateLocalSession() }
+        let fixture = HTTPFixture()
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        network.setAuthToken("synthetic")
+        let flow = AIConsentFlow(network: network)
+        var sent = false
+        let check = Task { await flow.request { sent = $0 } }
+        _ = try await waitForDeletionRequest(fixture, at: 0)
+        fixture.respond(#"{"success":true,"data":{"notice":{"available":false},"state":{"revision":1,"enabled":true},"effective":true,"pending":false,"needs_reconsent":true}}"#)
+        await check.value
+        XCTAssertEqual(flow.choice?.allowsProcessing, false)
+        await flow.choose(true)
+        XCTAssertEqual(fixture.count, 1)
+        let withdraw = Task { await flow.choose(false) }
+        let request = try await waitForDeletionRequest(fixture, at: 1)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: requestBody(request)) as? NSDictionary)
+        XCTAssertEqual(fields["expected_revision"] as? Int, 1)
+        XCTAssertEqual(fields["enabled"] as? Bool, false)
+        XCTAssertEqual(fields["notice_digest"] as? String, "")
+        let state = #"{"decision_id":"off","revision":2,"enabled":false}"#
+        fixture.respond(#"{"success":true,"data":{"decision":\#(state),"current":\#(state),"replayed":false}}"#, at: 1)
+        _ = try await waitForDeletionRequest(fixture, at: 2)
+        fixture.respond(aiStatus(revision: 2), at: 2)
+        await withdraw.value
+        XCTAssertEqual(flow.choice?.state.enabled, false)
+        XCTAssertFalse(sent)
+    }
+
+    func testChangedRevisionBetweenReviewAndContinueDoesNotRunTheAction() async throws {
+        signInForDeletion("act_changed")
+        defer { AuthManager.shared.invalidateLocalSession() }
+        let fixture = HTTPFixture()
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        network.setAuthToken("synthetic")
+        let flow = AIConsentFlow(network: network)
+        var sent = false
+        let check = Task { await flow.request { sent = $0 } }
+        _ = try await waitForDeletionRequest(fixture, at: 0)
+        fixture.respond(aiStatus(revision: 1, enabled: true, pending: true))
+        await check.value
+        let refresh = Task { await flow.refresh() }
+        _ = try await waitForDeletionRequest(fixture, at: 1)
+        fixture.respond(aiStatus(revision: 1, enabled: true), at: 1)
+        await refresh.value
+        XCTAssertEqual(flow.choice?.allowsProcessing, true)
+        XCTAssertFalse(sent)
+        let submit = Task { await flow.continueAction() }
+        _ = try await waitForDeletionRequest(fixture, at: 2)
+        fixture.respond(aiStatus(revision: 3, enabled: true), at: 2)
+        await submit.value
+        XCTAssertFalse(sent)
+        XCTAssertTrue(flow.showing)
+        XCTAssertNotNil(flow.error)
+        flow.cancel()
+    }
+
+    func testAIConsentLostChangeReplaysOriginalIdentityThenWaitsForCurrentState() async throws {
+        signInForDeletion("act_ai_replay")
+        defer { AuthManager.shared.invalidateLocalSession() }
+        let fixture = HTTPFixture()
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        network.setAuthToken("synthetic")
+        let flow = AIConsentFlow(network: network)
+        var sent = 0
+        let check = Task { await flow.request { if $0 { sent += 1 } } }
+        _ = try await waitForDeletionRequest(fixture, at: 0)
+        fixture.respond(aiStatus())
+        await check.value
+        XCTAssertTrue(flow.showing)
+        let enable = Task { await flow.choose(true) }
+        let wire = try await waitForDeletionRequest(fixture, at: 1)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: requestBody(wire)) as? NSDictionary)
+        XCTAssertEqual(wire.httpMethod, "PUT")
+        XCTAssertNotNil(UUID(uuidString: fields["change_id"] as? String ?? ""))
+        XCTAssertEqual(fields["expected_revision"] as? Int, 0)
+        XCTAssertEqual(fields["notice_digest"] as? String, String(repeating: "a", count: 64))
+        fixture.fail(at: 1)
+        await enable.value
+        XCTAssertNotNil(flow.pendingChange)
+        XCTAssertEqual(sent, 0)
+        flow.cancel()
+        let reopened = AIConsentFlow(network: network)
+        XCTAssertEqual(reopened.pendingChange, flow.pendingChange)
+        let replay = Task { await reopened.retry() }
+        let next = try await waitForDeletionRequest(fixture, at: 2)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: requestBody(next)) as? NSDictionary, fields)
+        let state = #"{"decision_id":"test","revision":1,"enabled":true,"notice_digest":"\#(String(repeating: "a", count: 64))"}"#
+        fixture.respond(#"{"success":true,"data":{"decision":\#(state),"current":\#(state),"replayed":true}}"#, at: 2)
+        _ = try await waitForDeletionRequest(fixture, at: 3)
+        fixture.respond(aiStatus(revision: 1, enabled: true, pending: true), at: 3)
+        await replay.value
+        XCTAssertNil(reopened.pendingChange)
+        XCTAssertEqual(reopened.choice?.pending, true)
+        XCTAssertEqual(sent, 0)
+        let refresh = Task { await reopened.refresh() }
+        _ = try await waitForDeletionRequest(fixture, at: 4)
+        fixture.respond(aiStatus(revision: 3, enabled: true), at: 4)
+        await refresh.value
+        XCTAssertEqual(reopened.choice?.allowsProcessing, true)
+        XCTAssertEqual(sent, 0)
+    }
+
+    func testDeletionLostReceiptReadsStatusThenRetiresOnlyThisAccount() async throws {
+        let fixture = HTTPFixture()
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        let auth = AuthManager.shared
+        signInForDeletion("act_test")
+        defer { auth.invalidateLocalSession() }
+        let priorScope = auth.currentNoteScope
+        UserProfileManager.shared.creditBalance = CreditBalanceData(balance: 10, updatedAt: "test")
+        let flow = AccountDeletionFlow(intent: .request, network: network)
+        let verify = Task { await flow.verify(.phone("15500001111", "test")) }
+        _ = try await waitForDeletionRequest(fixture, at: 0)
+        fixture.respond(#"{"success":true,"data":{"state":"active","account_id":"act_test","proof":"application-only"}}"#)
+        await verify.value
+        XCTAssertTrue(auth.isAuthenticated)
+        XCTAssertEqual(flow.step, .review)
+        XCTAssertEqual(fixture.count, 1, "Verification must wait for a separate decision")
+        let apply = Task { await flow.confirm() }
+        let wire = try await waitForDeletionRequest(fixture, at: 1)
+        XCTAssertEqual(wire.httpMethod, "POST")
+        XCTAssertEqual(wire.url?.path, "/api/auth/account-deletion")
+        XCTAssertEqual(wire.value(forHTTPHeaderField: "Authorization"), "Bearer token-act_test")
+        XCTAssertEqual(wire.value(forHTTPHeaderField: "X-Account-Proof"), "application-only")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: requestBody(wire)) as? [String: Any])
+        let key = try XCTUnwrap(json["request_id"] as? String)
+        XCTAssertNotNil(UUID(uuidString: key))
+        XCTAssertEqual(json["confirm"] as? Bool, true)
+        XCTAssertEqual(json.count, 2)
+        fixture.fail(at: 1)
+        let status = try await waitForDeletionRequest(fixture, at: 2)
+        XCTAssertEqual(status.httpMethod, "GET")
+        XCTAssertEqual(status.url?.path, "/api/auth/account-deletion")
+        XCTAssertNil(status.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(status.value(forHTTPHeaderField: "X-Account-Proof"), "application-only")
+        fixture.respond(#"{"success":true,"data":{"state":"pending","account_id":"act_test","request_id":"\#(key)","requested_at":"2026-12-01T22:15:33.778812Z","recover_until":"2026-12-31T22:15:33.778812Z"}}"#, at: 2)
+        await apply.value
+        XCTAssertEqual(auth.deletionNotice, .pending("2026-12-31T22:15:33.778812Z"))
+        XCTAssertFalse(auth.isAuthenticated)
+        XCTAssertFalse(auth.canOpenLocalNotes)
+        XCTAssertFalse(auth.offlineNoteAccess.allows(priorScope))
+        XCTAssertNil(auth.currentUser)
+        XCTAssertNil(SessionTokenStore.load())
+        XCTAssertNil(UserProfileManager.shared.creditBalance)
+        await flow.confirm()
+        XCTAssertEqual(fixture.count, 3, "The original proof cannot restore an account")
+        auth.loadUserSession()
+        XCTAssertFalse(auth.isLoggedIn)
+        XCTAssertFalse(auth.canOpenLocalNotes)
+    }
+
+    func testDeletionRecoveryRequiresFreshPendingIdentityExplicitConsentAndLogin() async throws {
+        let auth = AuthManager.shared
+        auth.invalidateLocalSession()
+        let id = UUID().uuidString.lowercased()
+        let deadline = "2026-12-01T09:00:00Z"
+        let pending = #""state":"pending","account_id":"act_test","request_id":"\#(id)","requested_at":"2026-11-01T09:00:00Z","recover_until":"\#(deadline)""#
+        for expired in [false, true] {
+            let fixture = HTTPFixture()
+            let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+            network.setAuthToken("must-not-leak")
+            let flow = AccountDeletionFlow(intent: .status, network: network)
+            let verification = Task { await flow.verify(.apple("new-test-token")) }
+            _ = try await waitForDeletionRequest(fixture, at: 0)
+            fixture.respond(#"{"success":true,"data":{\#(pending),"proof":"fresh-recovery"}}"#)
+            await verification.value
+            XCTAssertEqual(flow.step, .pending(deadline))
+            XCTAssertEqual(fixture.count, 1)
+            XCTAssertFalse(auth.isAuthenticated)
+            let restoration = Task { await flow.confirm() }
+            let request = try await waitForDeletionRequest(fixture, at: 1)
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.url?.path, "/api/auth/account-deletion/restore")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Account-Proof"), "fresh-recovery")
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: requestBody(request)) as? [String: Any])
+            XCTAssertEqual(json["request_id"] as? String, id)
+            XCTAssertEqual(json["confirm"] as? Bool, true)
+            if expired {
+                fixture.respond(#"{"success":false,"error_code":"ACCOUNT_DELETION_EXPIRED"}"#, status: 410, at: 1)
+            } else {
+                fixture.respond(#"{"success":true,"data":{"state":"active","account_id":"act_test","request_id":"\#(id)","restored_at":"2026-11-30T09:00:00Z"}}"#, at: 1)
+            }
+            await restoration.value
+            XCTAssertEqual(flow.step, expired ? .expired(deadline) : .restored)
+            await flow.confirm()
+            XCTAssertEqual(fixture.count, 2, "No automatic re-login, restore or retry")
+            XCTAssertFalse(auth.isLoggedIn)
+            XCTAssertNil(SessionTokenStore.load())
+        }
+    }
+
+    func testDeletionClearsOnlyMatchingSessionCookieAfterPendingStatus() async throws {
+        let auth = AuthManager.shared
+        signInForDeletion("act_cookie")
+        defer { auth.invalidateLocalSession() }
+        let url = try XCTUnwrap(URL(string: APIConfiguration.baseURL + "/api/auth"))
+        let cookies = HTTPCookieStorage.shared
+        let session = try XCTUnwrap(HTTPCookie(properties: [
+            .domain: try XCTUnwrap(url.host), .name: "chorai_session", .path: "/", .value: "token-act_cookie"
+        ]))
+        cookies.setCookie(session)
+        defer { cookies.deleteCookie(session) }
+        XCTAssertTrue(cookies.cookies(for: url)?.contains(session) == true)
+        let fixture = HTTPFixture()
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        let flow = AccountDeletionFlow(intent: .status, network: network)
+        let operation = Task { await flow.verify(.google("synthetic")) }
+        _ = try await waitForDeletionRequest(fixture, at: 0)
+        fixture.respond(#"{"success":true,"data":{"proof":"temporary","state":"pending","account_id":"act_cookie","request_id":"\#(UUID().uuidString)","recover_until":"2026-12-01T09:00:00Z"}}"#)
+        await operation.value
+        XCTAssertFalse(auth.isAuthenticated)
+        XCTAssertFalse(cookies.cookies(for: url)?.contains(session) == true)
+    }
+
+    func testDeletionRejectsOtherOwnerAndRetiredAccountBeforeAndAfterDispatch() async throws {
+        let fixture = HTTPFixture()
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        let auth = AuthManager.shared
+        defer { auth.invalidateLocalSession() }
+        signInForDeletion("act_A")
+        let flow = AccountDeletionFlow(intent: .request, network: network)
+        for (index, actor) in ["act_B", "act_A"].enumerated() {
+            let verify = Task { await flow.verify(.google("fake")) }
+            _ = try await waitForDeletionRequest(fixture, at: index)
+            fixture.respond(#"{"success":true,"data":{"state":"active","account_id":"\#(actor)","proof":"temporary"}}"#, at: index)
+            await verify.value
+            if actor == "act_B" {
+                await flow.confirm()
+                XCTAssertEqual(flow.step, .verify)
+                XCTAssertNotNil(flow.error)
+                XCTAssertEqual(fixture.count, 1)
+            }
+        }
+        let submit = Task { await flow.confirm() }
+        let wire = try await waitForDeletionRequest(fixture, at: 2)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: requestBody(wire)) as? [String: Any])
+        let id = try XCTUnwrap(json["request_id"] as? String)
+        signInForDeletion("act_B")
+        fixture.respond(#"{"success":true,"data":{"state":"pending","account_id":"act_A","request_id":"\#(id)","recover_until":"2026-12-31T09:00:00Z"}}"#, at: 2)
+        await submit.value
+        await flow.confirm()
+        XCTAssertEqual(auth.currentUser?.id, "act_B")
+        XCTAssertTrue(auth.canEnterProduct)
+        XCTAssertNil(auth.deletionNotice)
+        XCTAssertEqual(fixture.count, 3)
+    }
+
+    func testDeletionDenialAndUnknownOutcomeKeepOriginalRequestAcrossRelaunch() async throws {
+        let auth = AuthManager.shared
+        defer { auth.invalidateLocalSession() }
+        let actorID = "act_retry_" + UUID().uuidString
+        signInForDeletion(actorID)
+        var first: String?
+        for outcome in ["denied", "lost", "accepted"] {
+            let fixture = HTTPFixture()
+            let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+            let flow = AccountDeletionFlow(intent: .request, network: network)
+            let verify = Task { await flow.verify(.email("reader@example.invalid", "test")) }
+            _ = try await waitForDeletionRequest(fixture, at: 0)
+            fixture.respond(#"{"success":true,"data":{"state":"active","account_id":"\#(actorID)","proof":"temporary"}}"#)
+            await verify.value
+            let submit = Task { await flow.confirm() }
+            let wire = try await waitForDeletionRequest(fixture, at: 1)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: requestBody(wire)) as? [String: Any])
+            let id = try XCTUnwrap(json["request_id"] as? String)
+            if let first { XCTAssertEqual(first, id) } else { first = id }
+            if outcome == "accepted" {
+                fixture.respond(#"{"success":true,"data":{"state":"pending","account_id":"\#(actorID)","request_id":"\#(id)","recover_until":"2026-12-31T09:00:00Z"}}"#, at: 1)
+                await submit.value
+                XCTAssertEqual(auth.deletionNotice, .pending("2026-12-31T09:00:00Z"))
+                continue
+            }
+            if outcome == "denied" {
+                fixture.respond(#"{"success":false,"error_code":"FORBIDDEN"}"#, status: 403, at: 1)
+            } else { fixture.fail(at: 1) }
+            let check = try await waitForDeletionRequest(fixture, at: 2)
+            XCTAssertEqual(check.httpMethod, "GET")
+            if outcome == "denied" {
+                fixture.respond(#"{"success":true,"data":{"state":"active","account_id":"\#(actorID)"}}"#, at: 2)
+            } else { fixture.fail(at: 2) }
+            await submit.value
+            auth.loadUserSession()
+            XCTAssertEqual(auth.isAuthenticated, outcome == "denied")
+            XCTAssertEqual(auth.canOpenLocalNotes, outcome == "denied")
+            if outcome == "lost" { signInForDeletion(actorID) }
+        }
+    }
+
+    func testDeletionVerificationNeverSendsSession() async throws {
+        let credentials: [(DeletionCredential, [String: String])] = [
+            (.email("tester@example.invalid", "test"), ["email": "tester@example.invalid", "password": "test"]),
+            (.phone("15500001111", "test"), ["credential_type": "phone", "phone": "15500001111", "password": "test"]),
+            (.google("fake-google"), ["id_token": "fake-google"]),
+            (.apple("fake-apple"), ["identity_token": "fake-apple"])
+        ]
+        for (credential, expected) in credentials {
+            let started = expectation(description: "fresh verification")
+            let fixture = HTTPFixture(onStart: { started.fulfill() })
+            let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+            network.setAuthToken("unrelated")
+            let operation = Task { try await network.accountDeletion(.verify(credential)) }
+            await fulfillment(of: [started], timeout: 4)
+            guard fixture.count == 1 else { return XCTFail("Expected verification only") }
+            let request = fixture.request()
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.url?.path, "/api/auth/account-deletion/verify")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-Account-Proof"))
+            XCTAssertFalse(request.httpShouldHandleCookies)
+            XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: requestBody(request)), expected)
+            fixture.respond(#"{"success":true,"data":{"state":"active","account_id":"act_test","proof":"fake-proof"}}"#)
+            let result = try await operation.value
+            XCTAssertEqual(result.accountID, "act_test")
+            XCTAssertEqual(result.state, .active)
+            XCTAssertEqual(result.proof, "fake-proof")
+            XCTAssertEqual(fixture.count, 1)
+        }
+    }
+
     func testMergeJobNetworkAdapterPreservesRecoveryCodes() async throws {
-        for (status, code) in [("PLANNED", "TEXT_RESULT_UNCONFIRMED"), ("FAILED", "AI_PROCESSING_DENIED")] {
+        for (status, code) in [("PLANNED", "TEXT_RESULT_UNCONFIRMED"), ("GENERATING", "IMAGE_RESULT_UNCONFIRMED"), ("FAILED", "MEDIA_UNDERSTANDING_UNAVAILABLE"), ("FAILED", "AI_PROCESSING_DENIED")] {
             let started = expectation(description: "Merge state read")
             let fixture = HTTPFixture(onStart: { started.fulfill() })
             let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
@@ -17,12 +391,13 @@ final class NetworkResponseExecutionTests: XCTestCase {
             let request = Task { try await service.job(id: "original-job") }
             await fulfillment(of: [started], timeout: 4)
             let payload: [String: Any] = ["schemaVersion": "merge_job.v1", "jobId": "original-job", "status": status,
-                "route": "text_fusion", "surpriseKind": "none", "artifactId": "", "errorCode": code]
+                "route": "text_fusion", "surpriseKind": "none", "artifactId": "", "errorCode": code, "pendingMedia": "src_02/unit_004"]
             let bytes = try JSONSerialization.data(withJSONObject: payload)
             fixture.respond(String(decoding: bytes, as: UTF8.self))
             let job = try await request.value
             XCTAssertEqual(job.jobID, "original-job")
             XCTAssertEqual(job.errorCode, code)
+            XCTAssertEqual(job.pendingMedia, code == "MEDIA_UNDERSTANDING_UNAVAILABLE" ? "src_02/unit_004" : nil)
             XCTAssertEqual(job.status.serverValue, status)
             XCTAssertEqual(fixture.count, 1)
             XCTAssertEqual(fixture.request(at: 0).httpMethod, "GET")
@@ -631,6 +1006,16 @@ final class NetworkResponseExecutionTests: XCTestCase {
         do { _ = try await operation.value; XCTFail("Unknown cleanup state accepted") } catch {}
     }
 
+    func testIncomingSourceKeepsDirectionAndLinkTypeAfterHydration() throws {
+        let wire = Data(#"{"incoming_links":[{"note_link_id":"source-b","source_asset_id":"B","target_asset_id":"D","link_type":"MERGED","created_at":"2026-12-15T00:00:00Z"}],"outgoing_links":[{"note_link_id":"manual-b","source_asset_id":"D","target_asset_id":"B","link_type":"MANUAL","created_at":"2026-12-15T00:00:00Z"}]}"#.utf8)
+        let decoded = try JSONDecoder().decode(CardLinksData.self, from: wire)
+        for data in [decoded, try JSONDecoder().decode(CardLinksData.self, from: JSONEncoder().encode(decoded))] {
+            XCTAssertEqual(data.incomingLinks.first?.linkedCardId, "B")
+            XCTAssertEqual(data.incomingLinks.first?.linkType, "MERGED")
+            XCTAssertEqual(data.outgoingLinks.first?.linkType, "MANUAL")
+        }
+    }
+
     private func linkJournalDirectory() -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -995,6 +1380,19 @@ final class NetworkResponseExecutionTests: XCTestCase {
         let bytes = try await operation.value
         XCTAssertEqual(bytes, Data("synthetic-image-bytes".utf8))
         XCTAssertEqual(fixture.count, 1)
+    }
+
+    func testCommunityMergeCreateAndCommitEncodeDeterministically() throws {
+        let url = try XCTUnwrap(URL(string: "https://fixture.invalid/merge"))
+        let create = MergeCardsRequest(sources: [
+            MergeSourceRef(assetId: "C", versionId: "v2"),
+            MergeSourceRef(assetId: "A", versionId: "v1")
+        ], idemKey: "start")
+        let commit = CommitMergeJobRequest(revision: 3, artifactHash: "digest", idemKey: "save")
+        let first = try NetworkManager.mergeCommandEncoding(create).encode(URLRequest(url: url), with: nil)
+        let last = try NetworkManager.mergeCommandEncoding(commit).encode(URLRequest(url: url), with: nil)
+        XCTAssertEqual(first.httpBody, Data(#"{"idemKey":"start","sources":[{"assetId":"C","versionId":"v2"},{"assetId":"A","versionId":"v1"}]}"#.utf8))
+        XCTAssertEqual(last.httpBody, Data(#"{"artifactHash":"digest","idemKey":"save","revision":3}"#.utf8))
     }
 
     func testMergeRequestEncodingRetainsCanonicalBytesOutsideMainActor() async throws {

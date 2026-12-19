@@ -142,6 +142,8 @@ public enum AuthenticationErrorPresentation {
         errorCode: String?
     ) -> String {
         switch errorCode?.uppercased() {
+        case "ACCOUNT_DELETION_PENDING":
+            return "Account deletion requested. Check deletion status to see if you can restore your account."
         case "PRODUCT_ACCESS_REQUIRED":
             return privateBetaRequired
         case "FORBIDDEN", "ACCOUNT_DISABLED":
@@ -178,6 +180,8 @@ public enum AuthenticationErrorPresentation {
         errorCode: String?
     ) -> String {
         switch errorCode?.uppercased() {
+        case "ACCOUNT_DELETION_PENDING":
+            return "Account deletion requested. Go to Sign in and choose Check deletion status."
         case "PRODUCT_ACCESS_REQUIRED":
             return privateBetaRequired
         case "RATE_LIMIT_EXCEEDED":

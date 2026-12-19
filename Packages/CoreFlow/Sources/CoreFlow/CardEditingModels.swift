@@ -286,6 +286,7 @@ public struct CardEditingLink: Equatable, Sendable {
     public let sourceCardID: String
     public let targetCardID: String
     public let noteLinkID: String?
+    public let isMergeLink: Bool
     public let title: String
     public let previewHTML: String?
     public let authorName: String?
@@ -296,6 +297,7 @@ public struct CardEditingLink: Equatable, Sendable {
         targetCardID: String,
         title: String,
         noteLinkID: String? = nil,
+        isMergeLink: Bool = false,
         previewHTML: String? = nil,
         authorName: String? = nil,
         authorAvatarURL: String? = nil
@@ -303,6 +305,7 @@ public struct CardEditingLink: Equatable, Sendable {
         self.sourceCardID = sourceCardID
         self.targetCardID = targetCardID
         self.noteLinkID = noteLinkID
+        self.isMergeLink = isMergeLink
         self.title = title
         self.previewHTML = previewHTML
         self.authorName = authorName

@@ -172,6 +172,35 @@ final class NoteReaderMediaTests: XCTestCase {
         }.pngData()!
     }
 
+    func testMergeMediaRequiresCurrentJobActorAndRegisteredReference() async throws {
+        let scope = self.scope, image = png()
+        let generated = "med_mgv1_" + String(repeating: "b", count: 52)
+        var reads = 0
+        let loader = NoteReaderMedia(currentSession: { (scope, 7) }, download: { actual, url in
+            XCTAssertEqual(actual, scope)
+            XCTAssertEqual(url.path, "/api/merge/jobs/mjob_live/artifact/media/" + generated)
+            XCTAssertNil(url.query)
+            reads += 1
+            return image
+        })
+        XCTAssertTrue(NoteReaderMediaURL.canonical(generated))
+        XCTAssertFalse(NoteReaderMediaURL.canonical("med_mgv1_" + String(repeating: "8", count: 52)))
+        XCTAssertTrue(loader.prepareMerge(jobID: "mjob_live", actorID: "other", references: [generated]).isEmpty)
+        XCTAssertTrue(loader.prepareMerge(jobID: "../outside", actorID: scope.actorID, references: [generated]).isEmpty)
+        let urls = loader.prepareMerge(jobID: "mjob_live", actorID: scope.actorID, references: [generated, "med_../unsafe"])
+        XCTAssertEqual(urls.count, 1)
+        let local = try XCTUnwrap(urls[generated].flatMap(URL.init(string:)))
+        XCTAssertEqual(local.scheme, NoteAttachmentFiles.previewScheme)
+        let result = try await loader.load(local)
+        XCTAssertEqual(result.data, image)
+        _ = loader.prepareMerge(jobID: "mjob_new", actorID: scope.actorID, references: [generated])
+        do {
+            _ = try await loader.load(local)
+            XCTFail("Old locators must retire before the next request")
+        } catch { }
+        XCTAssertEqual(reads, 1)
+    }
+
     func testPreviewAcceptsOnlyCurrentOriginAndExactNoteContentSelector() throws {
         let origin = try XCTUnwrap(URL(string: scope.environmentID))
         let target = try XCTUnwrap(URL(string: path, relativeTo: origin)?.absoluteURL)

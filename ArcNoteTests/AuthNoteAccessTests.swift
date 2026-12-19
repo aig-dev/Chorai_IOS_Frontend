@@ -53,3 +53,58 @@ final class AuthNoteAccessTests: XCTestCase {
         XCTAssertFalse(auth.canEnterProduct)
     }
 }
+
+@MainActor
+final class IsolatedAccountDeletionTests: XCTestCase {
+    // Opt-in only. Accept a specific loopback server and synthetic account.
+    // Do not send fixture credentials through XCUIElement.typeText, which logs input.
+    func testPhoneDeletionAndRecoveryAgainstIsolatedGo() async throws {
+        struct Fixture: Decodable {
+            let origin: String
+            let account_id: String
+            let phone: String
+            let password: String
+        }
+        guard let path = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_DELETION_FIXTURE"] else {
+            throw XCTSkip("Requires an isolated Go server and disposable phone fixture")
+        }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        guard let url = APIEnvironment.normalizedBaseURL(from: fixture.origin),
+              url.host == "127.0.0.1", url.port != nil, !fixture.account_id.isEmpty,
+              APIConfiguration.baseURL == fixture.origin else { return XCTFail("Expected isolated fixture origin") }
+
+        let auth = AuthManager.shared
+        auth.invalidateLocalSession()
+        defer { auth.invalidateLocalSession() }
+        _ = try await NetworkManager.firstValue(auth.login(identifier: fixture.phone, password: fixture.password))
+        guard auth.currentUser?.id == fixture.account_id, auth.canEnterProduct else {
+            return XCTFail("Wrong synthetic account or missing ordinary access")
+        }
+
+        let request = AccountDeletionFlow(intent: .request)
+        await request.verify(.phone(fixture.phone, fixture.password))
+        guard request.step == .review else { return XCTFail("Expected independent reauthentication") }
+        await request.confirm()
+        guard case let .pending(deadline) = auth.deletionNotice else { return XCTFail("Missing pending receipt") }
+        XCTAssertFalse(auth.isLoggedIn)
+        auth.loadUserSession()
+        XCTAssertFalse(auth.canOpenLocalNotes)
+        XCTAssertFalse(auth.isAuthenticated)
+        do {
+            _ = try await NetworkManager.firstValue(auth.login(identifier: fixture.phone, password: fixture.password))
+            XCTFail("Ordinary login must not restore this account")
+        } catch NetworkError.api(403, "ACCOUNT_DELETION_PENDING", _, _) {}
+
+        let recovery = AccountDeletionFlow(intent: .status)
+        await recovery.verify(.phone(fixture.phone, fixture.password))
+        XCTAssertEqual(recovery.step, .pending(deadline))
+        XCTAssertFalse(auth.isAuthenticated)
+        await recovery.confirm()
+        XCTAssertEqual(recovery.step, .restored)
+        XCTAssertFalse(auth.isAuthenticated)
+        _ = try await NetworkManager.firstValue(auth.login(identifier: fixture.phone, password: fixture.password))
+        XCTAssertEqual(auth.currentUser?.id, fixture.account_id)
+        XCTAssertTrue(auth.canEnterProduct)
+        _ = try await NetworkManager.firstValue(auth.logoutCurrentSession())
+    }
+}

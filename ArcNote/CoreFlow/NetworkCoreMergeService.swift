@@ -3,6 +3,7 @@ import CoreFlow
 import Foundation
 
 struct NetworkCoreMergeService: CoreMergeServing, Sendable {
+    let requiresAIProcessingChoice = true
     private let network: NetworkManager
 
     @MainActor
@@ -109,6 +110,26 @@ struct NetworkCoreMergeService: CoreMergeServing, Sendable {
         }
     }
 
+    func reviseMainImage(jobID: String, actorID: String,
+                         request: MergeMainImageRequest) async throws -> MergeMainImageResponse {
+        do {
+            let response = try await firstValue(network.reviseMergeMainImage(jobID: jobID, actorID: actorID,
+                                                                              input: request))
+            if request.action == "preview", let candidate = response.candidateId,
+               let mime = response.mimeType, ["image/png", "image/jpeg", "image/webp"].contains(mime),
+               let bytes = response.imageBase64, bytes.count <= 25 * 1024 * 1024 {
+                return .preview(candidate, bytes)
+            }
+            if request.action == "accept", let id = response.artifactId,
+               let revision = response.revision, let hash = response.docHash {
+                return .accepted(id, revision, hash)
+            }
+            throw CoreMergeError.decoding
+        } catch {
+            throw Self.mapError(error)
+        }
+    }
+
     func cancel(jobID: String) async throws -> MergeJob {
         do {
             return Self.mapJob(
@@ -189,7 +210,8 @@ struct NetworkCoreMergeService: CoreMergeServing, Sendable {
             latestCommit: nil,
             failureStage: nil,
             errorCode: response.errorCode,
-            failureReason: nil
+            failureReason: nil,
+            pendingMedia: response.pendingMedia
         )
     }
 
@@ -216,6 +238,7 @@ struct NetworkCoreMergeService: CoreMergeServing, Sendable {
                 "latestRevision": .number(Double(response.latestRevision)),
                 "latestHash": .string(response.latestHash),
                 "sourceTray": .object(response.sourceTray),
+                "mainImageRevised": .bool(response.mainImageRevised),
                 "alignment": .object(response.alignment)
             ],
             latestRevision: response.latestRevision,
@@ -269,11 +292,6 @@ struct NetworkCoreMergeService: CoreMergeServing, Sendable {
 
         switch networkError {
         case .api(let statusCode, let code, let message, _):
-#if DEBUG
-            if let message {
-                print("Merge API error [\(code ?? "UNKNOWN")]: \(message)")
-            }
-#endif
             return classify(
                 statusCode: statusCode,
                 code: code,

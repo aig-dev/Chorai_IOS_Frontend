@@ -3,6 +3,24 @@ import XCTest
 @testable import CoreFlow
 
 actor MockCoreMergeService: CoreMergeServing {
+    nonisolated let requiresAIProcessingChoice: Bool
+
+    init(requiresAIProcessingChoice: Bool = false) {
+        self.requiresAIProcessingChoice = requiresAIProcessingChoice
+    }
+
+    private(set) var imageCalls: [MergeMainImageRequest] = []
+    private var imageResults: [Result<MergeMainImageResponse, CoreMergeError>] = []
+
+    func enqueueImage(_ result: Result<MergeMainImageResponse, CoreMergeError>) {
+        imageResults.append(result)
+    }
+
+    func reviseMainImage(jobID: String, actorID: String, request: MergeMainImageRequest) async throws -> MergeMainImageResponse {
+        imageCalls.append(request)
+        return try dequeue(&imageResults).get()
+    }
+
     private(set) var capabilityCallCount = 0
     private(set) var createCalls: [MergeCreateRequest] = []
     private(set) var jobCalls: [String] = []

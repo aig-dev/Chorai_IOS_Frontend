@@ -435,7 +435,7 @@ public final class CardEditingStore: ObservableObject {
     public func deleteLink(_ link: CardEditingLink) async -> Bool {
         guard let operationID = beginOperation() else { return false }
         defer { endOperation(operationID) }
-        guard let cardID,
+        guard !link.isMergeLink, let cardID,
               cardID == link.sourceCardID
                 || cardID == link.targetCardID else {
             fail(with: .invalidDraft(code: "invalid_link_source"))
