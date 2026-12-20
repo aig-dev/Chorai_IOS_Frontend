@@ -278,6 +278,20 @@ final class IOSAccessSourceTests: XCTestCase {
         XCTAssertTrue(project.contains("KeychainStore.swift in Sources"))
     }
 
+    func testPoliciesAndPreviewsUseCanonicalAddressesWithoutLoggingURLs() throws {
+        for path in ["ArcNote/SignUpView.swift", "ArcNote/BlockedActorsView.swift"] {
+            let entry = try source(path)
+            XCTAssertTrue(entry.contains("ChoraiWebDestination.terms"))
+            XCTAssertTrue(entry.contains("ChoraiWebDestination.privacy"))
+        }
+        let page = try source("ArcNote/WebView.swift")
+        XCTAssertTrue(page.contains("ChoraiWebDestination.terms"))
+        XCTAssertFalse(page.contains("print("))
+        let example = try source("ArcNote/APIAndPluginsView.swift")
+        XCTAssertFalse(example.contains("https://"))
+        XCTAssertTrue(example.contains("APIConfiguration."))
+    }
+
     private func source(_ path: String) throws -> String {
         try String(
             contentsOf: Self.repositoryRoot.appendingPathComponent(path),

@@ -42,7 +42,9 @@ The three generic simulator builds run without signing. Installed test hosts use
 
 ## Account entry
 
-`CHORAI_ACCESS_MODE` is an optional build setting read through `ChoraiAccessMode`. Missing, unknown and `private_beta` values keep the invitation screen. Only `open` and `public_beta` go straight to the existing signup form, omit any stored product code and leave referral rewards separate. Both welcome and returning users reach the same destination. The API checks the current product policy inside registration. A build setting cannot grant access or bypass the signed-in access gate.
+Signup, account settings and the preview read the website policy links from `ChoraiWebDestination`. The embedded browser does not log the full destination. The API example uses `APIConfiguration` for its read endpoint and copies only that URL when requested.
+
+Both checked-in configurations set `CHORAI_ACCESS_MODE = private_beta`. Verify the `ChoraiAccessMode` and `ChoraiAPIEnvironment` values in the built application before signing. A release owner can explicitly override the signup mode at build time. Missing, unknown and `private_beta` values keep the invitation screen. Only `open` and `public_beta` go straight to the existing signup form, omit any stored product code and leave referral rewards separate. Both welcome and returning users reach the same destination. The API checks the current product policy inside registration. A build setting cannot grant access or bypass the signed-in access gate.
 
 ## Merge images
 

@@ -1,1 +1,2 @@
 CHORAI_API_ENVIRONMENT = local
+CHORAI_ACCESS_MODE = private_beta

@@ -5,6 +5,7 @@
 //  Created by 海了个螺 on 2025/7/23.
 //
 
+import CoreFlow
 import SwiftUI
 import WebKit
 
@@ -100,15 +101,12 @@ struct WebViewPage: View {
         }
         .ignoresSafeArea(.all)
         .background(ChoraiTheme.background)
-        .onAppear {
-            print("URL: \(url.absoluteString)")
-        }
     }
 }
 
 #Preview {
     WebViewPage(
-        url: URL(string: "https://knowleopard.top/terms")!,
+        url: ChoraiWebDestination.terms,
         title: "Terms of Service"
     )
 }

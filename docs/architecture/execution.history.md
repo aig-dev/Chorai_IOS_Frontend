@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-12-21 — Release destinations and admission
+
+The default Release build previously left its admission string empty. The client still required an invitation but the package could not prove the selected mode. Both configurations now declare private beta. Removed obsolete hosts from the policy preview and the API example and removed full URL logging. The sample remains outside active navigation.
+
 ## 2026-12-20 — Background reader
 
 Moved the repeated default closure into a shared method to keep the actor boundary explicit in Release builds. A clean unsigned arm64 build and the complete Swift 6 simulator gate passed.

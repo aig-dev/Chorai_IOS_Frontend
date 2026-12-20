@@ -11,7 +11,7 @@ struct APIAndPluginsView: View {
     @State private var wereadImport = true
     @State private var browserExtension = true
 
-
+    private var notesEndpoint: String { APIConfiguration.resourceURLString("/api/cards") }
 
     var body: some View {
         ZStack {
@@ -59,7 +59,7 @@ struct APIAndPluginsView: View {
                         VStack(alignment: .leading, spacing: 16) {
                             // API URL
                             HStack(spacing: 12) {
-                                Text(AttributedString("https://arcnote.com/api..."))
+                                Text(verbatim: notesEndpoint)
                                     .font(.subheadline.weight(.regular))
                                     .foregroundColor(ChoraiTheme.secondaryInk)
                                     .lineLimit(1)
@@ -75,7 +75,7 @@ struct APIAndPluginsView: View {
 
 
                                 Button("Copy Link") {
-                                    // 复制链接功能
+                                    UIPasteboard.general.string = notesEndpoint
                                 }
                                 .font(.subheadline.weight(.medium))
                                 .foregroundColor(ChoraiTheme.ink)
@@ -409,19 +409,13 @@ struct APIAndPluginsView: View {
 
                             // API Example
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("post https://arcnote.com/api/v1/no")
+                                Text(verbatim: "GET \(notesEndpoint)")
                                     .font(.caption.weight(.regular))
                                     .foregroundColor(ChoraiTheme.ink)
-                                Text("content-type:application/json")
+                                Text("Authorization: Bearer <token>")
                                     .font(.caption.weight(.regular))
                                     .foregroundColor(ChoraiTheme.ink)
-                                Text("{")
-                                    .font(.caption.weight(.regular))
-                                    .foregroundColor(ChoraiTheme.ink)
-                                Text("  \"content\":\"hello, #arcnote\"")
-                                    .font(.caption.weight(.regular))
-                                    .foregroundColor(ChoraiTheme.ink)
-                                Text("}")
+                                Text("Accept: application/json")
                                     .font(.caption.weight(.regular))
                                     .foregroundColor(ChoraiTheme.ink)
                             }

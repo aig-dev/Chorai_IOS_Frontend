@@ -278,8 +278,8 @@ final class LocalRunSchemeContractTests: XCTestCase {
         let production = try read("Config/Production.xcconfig")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        XCTAssertEqual(local, "CHORAI_API_ENVIRONMENT = local")
-        XCTAssertEqual(production, "CHORAI_API_ENVIRONMENT = production")
+        XCTAssertEqual(local, "CHORAI_API_ENVIRONMENT = local\nCHORAI_ACCESS_MODE = private_beta")
+        XCTAssertEqual(production, "CHORAI_API_ENVIRONMENT = production\nCHORAI_ACCESS_MODE = private_beta")
 
         let infoPlist = try read("ArcNote/Info.plist")
         XCTAssertTrue(infoPlist.contains("<key>ChoraiAPIEnvironment</key>"))
