@@ -336,6 +336,15 @@ struct BlockNoteEditorBridgeSession: Sendable {
         state = BlockNoteEditorState(editable: editable)
     }
 
+    // Previews are scoped to this document and never enter a snapshot.
+    private var canvasPreviews: [String: String] {
+        guard document.profile == .standard, document.contentJSON?.contains("sceneData") == true else { return [:] }
+        return document.displayURLsByMediaReference.filter { ref, locator in
+            ref.range(of: #"\Amed_[0-9a-f]{16}\z"#, options: .regularExpression) != nil &&
+            locator.range(of: #"\Achorai-note-media://(?:attachment/[A-Za-z0-9_-]{1,128}|[0-9a-f-]{36}/\#(ref))\z"#, options: .regularExpression) != nil
+        }
+    }
+
     mutating func navigationFinished() -> BlockNoteBridgeSessionOutput {
         state.beginInitialization()
         runtimeDocumentAdapter = try? BlockNoteRuntimeDocumentAdapter(
@@ -350,7 +359,8 @@ struct BlockNoteEditorBridgeSession: Sendable {
                     ?? document.contentJSON,
                 fallbackMarkdown: document.fallbackMarkdown,
                 editable: editable,
-                profile: document.profile
+                profile: document.profile,
+                canvasPreviews: canvasPreviews
             ),
         ])
     }
@@ -647,15 +657,15 @@ private struct BlockNoteRuntimeDocumentAdapter: Sendable {
         }
 
         let children = try runtime.children.map { try mergeBlock($0) }
-        let content: [RuntimeJSONValue]?
+        let content: RuntimeJSONValue?
         if preservesStandardProjection {
             content = original?.content == nil && runtime.content == nil
                 ? nil
-                : (runtime.content ?? [])
+                : (runtime.content ?? .array([]))
         } else {
             content = original?.content == nil && runtime.type == "image"
                 ? nil
-                : (runtime.content ?? [])
+                : (runtime.content ?? .array([]))
         }
         return RuntimeBlock(
             id: outputID,
@@ -713,7 +723,8 @@ private struct BlockNoteRuntimeDocumentAdapter: Sendable {
             id: merge.id,
             type: merge.type,
             props: props,
-            content: merge.type == "image" ? nil : (merge.content ?? []),
+            content: merge.type == "image" ? nil :
+                (["mindmap", "canvas", "table"].contains(merge.type) ? merge.content : merge.content ?? .array([])),
             children: try merge.children.map {
                 try runtimeBlock(
                     $0,
@@ -860,7 +871,7 @@ private struct BlockNoteRuntimeDocumentAdapter: Sendable {
         let id: String
         let type: String
         let props: [String: RuntimeJSONValue]
-        let content: [RuntimeJSONValue]?
+        let content: RuntimeJSONValue?
         let children: [RuntimeBlock]
     }
 

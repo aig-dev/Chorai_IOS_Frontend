@@ -56,12 +56,36 @@ public enum NoteSyncPayload {
         return OfflineNoteBody(title: body.title, content: body.content, contentJSON: String(decoding: encoded, as: UTF8.self), tags: body.tags)
     }
 
-    static func imageReferences(_ body: OfflineNoteBody) throws -> Set<String> {
+    /// The scene is an opaque string for synchronization. Only canonical
+    /// album image references are eligible for this note's media reader.
+    public static func imageReferences(_ body: OfflineNoteBody) throws -> Set<String> {
         var refs = Set<String>()
-        _ = try transformImages(documentObject(body)) { props in
-            if let ref = props["mediaRef"] as? String ?? props["media_ref"] as? String { refs.insert(ref) }
-            return props
+        func collect(_ blocks: [[String: Any]]) {
+            for block in blocks {
+                let props = block["props"] as? [String: Any]
+                switch block["type"] as? String {
+                case "image":
+                    if let ref = props?["mediaRef"] as? String ?? props?["media_ref"] as? String {
+                        refs.insert(ref)
+                    }
+                case "canvas":
+                    if let raw = props?["sceneData"] as? String, raw.utf8.count <= 524_288,
+                       let scene = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+                       scene["version"] as? Int == 1, let objects = scene["objects"] as? [[String: Any]],
+                       objects.count <= 128 {
+                        for object in objects where object["type"] as? String == "image" && object["blockId"] == nil {
+                            if let ref = object["mediaRef"] as? String,
+                               ref.range(of: #"\Amed_[0-9a-f]{16}\z"#, options: .regularExpression) != nil {
+                                refs.insert(ref)
+                            }
+                        }
+                    }
+                default: break
+                }
+                if let children = block["children"] as? [[String: Any]] { collect(children) }
+            }
         }
+        if let blocks = try documentObject(body)["blocks"] as? [[String: Any]] { collect(blocks) }
         return refs
     }
 
@@ -113,11 +137,7 @@ public enum NoteSyncPayload {
     /// Retained files can outlive a removed block or an earlier frozen request.
     /// Only current image occurrences authorize a new upload or recovery set.
     static func referencedAttachments(body: OfflineNoteBody, attachments: [NoteLocalAttachment]) throws -> [NoteLocalAttachment] {
-        var references = Set<String>()
-        _ = try transformImages(documentObject(body)) { props in
-            if let ref = props["mediaRef"] as? String ?? props["media_ref"] as? String { references.insert(ref) }
-            return props
-        }
+        let references = try imageReferences(body)
         let used = attachments.filter {
             references.contains(localMediaRef(uploadID: $0.uploadID)) || $0.mediaRef.map(references.contains) == true
         }

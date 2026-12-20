@@ -12,6 +12,27 @@ final class NoteSyncCoordinatorTests: XCTestCase {
     private func unwrap<T>(_ value: T?) throws -> T { try XCTUnwrap(value) }
     private func body(_ text: String) -> OfflineNoteBody { OfflineNoteBody(content: text, tags: ["local"]) }
 
+    func testCanvasAlbumReferenceSurvivesAnAdjacentEditAndStaysScoped() throws {
+        let ref = "med_0123456789abcdef"
+        let scene = #"{"version":1,"strokes":[],"objects":[{"id":"c","type":"image","x":0.3,"y":0.5,"mediaRef":"med_0123456789abcdef"},{"id":"p","type":"image","x":0.6,"y":0.1,"blockId":"photo"}]}"#
+        let blocks: [[String: Any]] = [
+            ["id":"canvas", "type":"canvas", "props":["sceneData":scene], "children":[]],
+            ["id":"paragraph", "type":"paragraph", "props":[:], "content":[], "children":[]]
+        ]
+        let raw = try JSONSerialization.data(withJSONObject: blocks)
+        let body = OfflineNoteBody(content: "Changed", contentJSON: String(decoding: raw, as: UTF8.self))
+        XCTAssertEqual(try NoteSyncPayload.imageReferences(body), [ref])
+        let saved = try NoteSyncPayload.remoteDocument(body: body, attachments: [], assetID: "asset")
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(saved.utf8)) as? [String: Any])
+        let first = try XCTUnwrap((root["blocks"] as? [[String: Any]])?.first)
+        XCTAssertEqual((first["props"] as? [String: Any])?["sceneData"] as? String, scene)
+        XCTAssertFalse(saved.contains("chorai-note-media"))
+        for bad in ["local-note-attachment:foo", "https://example.org/image", "med_0123456789abcdef/other"] {
+            let untrusted = OfflineNoteBody(content: "", contentJSON: body.contentJSON?.replacingOccurrences(of: ref, with: bad))
+            XCTAssertTrue(try NoteSyncPayload.imageReferences(untrusted).isEmpty)
+        }
+    }
+
     func testMediaLifecycleProtocolDeliversImageThenDeleteAndRestore() async throws {
         let store = try await open(); let service = NoteSyncTestTransport(scope: scope)
         await service.overrideManifest(NoteSyncManifest(protocolVersion: 3, complete: true, notes: []))

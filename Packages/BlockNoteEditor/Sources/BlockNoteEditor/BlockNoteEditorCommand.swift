@@ -57,7 +57,8 @@ public enum BlockNoteEditorCommand: Equatable, Sendable, Codable {
         documentJSON: String?,
         fallbackMarkdown: String,
         editable: Bool,
-        profile: BlockNoteDocumentProfile
+        profile: BlockNoteDocumentProfile,
+        canvasPreviews: [String: String] = [:]
     )
     case applyFormat(BlockNoteFormat)
     case setBlockType(BlockNoteBlockType)
@@ -77,6 +78,7 @@ public enum BlockNoteEditorCommand: Equatable, Sendable, Codable {
         case fallbackMarkdown
         case editable
         case profile
+        case canvasPreviews
         case format
         case blockType
         case listType
@@ -106,7 +108,8 @@ public enum BlockNoteEditorCommand: Equatable, Sendable, Codable {
                 profile: try container.decodeIfPresent(
                     BlockNoteDocumentProfile.self,
                     forKey: .profile
-                ) ?? .standard
+                ) ?? .standard,
+                canvasPreviews: try container.decodeIfPresent([String: String].self, forKey: .canvasPreviews) ?? [:]
             )
 
         case "applyFormat":
@@ -163,7 +166,7 @@ public enum BlockNoteEditorCommand: Equatable, Sendable, Codable {
         var container = encoder.container(keyedBy: CodingKeys.self)
 
         switch self {
-        case let .initialize(protocolVersion, documentJSON, fallbackMarkdown, editable, profile):
+        case let .initialize(protocolVersion, documentJSON, fallbackMarkdown, editable, profile, canvasPreviews):
             try container.encode("initialize", forKey: .type)
             try container.encode(protocolVersion, forKey: .protocolVersion)
             if let documentJSON {
@@ -174,6 +177,9 @@ public enum BlockNoteEditorCommand: Equatable, Sendable, Codable {
             try container.encode(fallbackMarkdown, forKey: .fallbackMarkdown)
             try container.encode(editable, forKey: .editable)
             try container.encode(profile, forKey: .profile)
+            if !canvasPreviews.isEmpty {
+                try container.encode(canvasPreviews, forKey: .canvasPreviews)
+            }
 
         case let .applyFormat(format):
             try container.encode("applyFormat", forKey: .type)

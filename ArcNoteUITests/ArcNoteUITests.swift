@@ -3285,6 +3285,25 @@ final class ArcNoteUITests: XCTestCase {
         XCTAssertTrue(waitFor("cardEditorBodyWebView").exists)
     }
 
+    func testCardEditorLoadsMindmapAndCanvasPhotoWithEditableText() {
+        launchCardEditorFixture(mode: "note-tools")
+        let webView = waitFor("cardEditorBodyWebView")
+        let shell = waitFor("screen.card-editor-shell")
+        let delivered = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "canvas-photo-served"), object: shell
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [delivered], timeout: 15), .completed)
+        XCTAssertFalse(app.descendants(matching: .any)["cardEditorCompatibilityNotice"].exists)
+        XCTAssertGreaterThan(webView.frame.width, 250)
+        captureVisual("card-editor-note-tools")
+        let body = app.textViews.firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 10))
+        body.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        app.typeText(" Draft")
+        waitForLabel("cardEditorLeadingAction", expected: "Save note")
+    }
+
     func testCardEditorInlineImageRendersPixelsWithinPhoneViewport() {
         launchCardEditorFixture(mode: "inline-image")
 

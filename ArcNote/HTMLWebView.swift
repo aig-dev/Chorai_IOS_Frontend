@@ -253,18 +253,8 @@ final class NoteReaderMedia: ObservableObject {
     }
 
     nonisolated private static func project(_ request: Request, id: UUID) -> Prepared {
-        var references = Set<String>()
-        func collect(_ blocks: [[String: Any]]) {
-            for block in blocks {
-                if block["type"] as? String == "image", let props = block["props"] as? [String: Any],
-                   let ref = props["mediaRef"] as? String, NoteReaderMediaURL.canonical(ref) { references.insert(ref) }
-                if let children = block["children"] as? [[String: Any]] { collect(children) }
-            }
-        }
-        if let raw = request.contentJSON, let value = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) {
-            if let blocks = value as? [[String: Any]] { collect(blocks) }
-            else if let envelope = value as? [String: Any], let blocks = envelope["blocks"] as? [[String: Any]] { collect(blocks) }
-        }
+        let body = OfflineNoteBody(content: request.content, contentJSON: request.contentJSON)
+        let references = ((try? NoteSyncPayload.imageReferences(body)) ?? []).filter(NoteReaderMediaURL.canonical)
         var urls: [String: String] = [:], resources: [URL: URL] = [:]
         let origin = request.scope.flatMap { URL(string: $0.environmentID) }
         for ref in references {

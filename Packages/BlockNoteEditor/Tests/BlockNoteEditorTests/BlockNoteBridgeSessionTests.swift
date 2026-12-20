@@ -4,6 +4,47 @@ import XCTest
 
 final class BlockNoteBridgeSessionTests: XCTestCase {
 
+    func testNoteToolAtomsNeverGainContentOrPersistPrivateDisplayURLs() throws {
+        let ref = "med_0123456789abcdef"
+        let preview = "chorai-note-media://attachment/photo"
+        let scene = #"{"version":1,"strokes":[],"objects":[{"id":"c","type":"image","x":0.5,"y":0.5,"mediaRef":"med_0123456789abcdef"}]}"#
+        let map = #"{"nodes":[{"id":"a","type":"mindmap","position":{"x":1,"y":1},"data":{"label":"Idea"}}],"edges":[]}"#
+        let atoms: [[String: Any]] = [
+            ["id":"a", "type":"mindmap", "props":["graphData":map], "children":[]],
+            ["id":"b", "type":"canvas", "props":["sceneData":scene], "children":[]]
+        ]
+        for withTable in [false,true] {
+            var blocks = atoms
+            if withTable {
+                blocks.append(["id":"t","type":"table","props":[:],"content":["type":"tableContent","rows":[["cells":[[]]]]],"children":[]])
+            }
+            blocks.append(["id":"p","type":"paragraph","props":[:],"content":[],"children":[]])
+            let raw = try JSONSerialization.data(withJSONObject: blocks)
+            let input = BlockNoteInitialDocument(contentJSON: String(decoding: raw, as: UTF8.self),
+                fallbackMarkdown: "", displayURLsByMediaReference: [ref:preview,"med_aaaaaaaaaaaaaaaa":"https://example.org/wrong"])
+            var session = BlockNoteEditorBridgeSession(document: input, editable: true)
+            let command = try XCTUnwrap(session.navigationFinished().commands.first)
+            let data = try JSONEncoder().encode(command)
+            XCTAssertEqual(try JSONDecoder().decode(BlockNoteEditorCommand.self, from: data), command)
+            let message = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(message["canvasPreviews"] as? [String: String], [ref:preview])
+            let runtime = try XCTUnwrap(message["documentJSON"] as? String)
+            XCTAssertFalse(runtime.contains(preview))
+            var decoded = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(runtime.utf8)) as? [[String: Any]])
+            XCTAssertNil(decoded[0]["content"])
+            XCTAssertNil(decoded[1]["content"])
+            decoded[decoded.count-1]["content"] = [["type":"text","text":"Continue","styles":[:]]]
+            let changed = try JSONSerialization.data(withJSONObject: decoded)
+            _ = session.receive(.ready(protocolVersion: 3, schemaVersion: 1))
+            let snap = try XCTUnwrap(session.receive(.snapshot(requestID: "tools", revision: 1,
+                contentJSON: String(decoding: changed, as: UTF8.self), fallbackMarkdown: "Continue")).snapshot)
+            let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(snap.contentJSON.utf8)) as? [[String: Any]])
+            XCTAssertEqual(Array(saved.dropLast()) as NSArray, Array(blocks.dropLast()) as NSArray)
+            XCTAssertTrue(snap.contentJSON.contains("Continue"))
+            XCTAssertFalse(snap.contentJSON.contains(preview))
+        }
+    }
+
     func testResolvedImageDisplayURLDoesNotChangeCommittedDocument() throws {
         for envelope in [false, true] {
             for sparse in [false, true] {
@@ -107,7 +148,7 @@ final class BlockNoteBridgeSessionTests: XCTestCase {
         let preview = "chorai-note-media://attachment/resolved-preview"
         var session = BlockNoteEditorBridgeSession(document: .existingCard(contentJSON: raw,
             fallbackMarkdown: "Evidence", displayURLsByMediaReference: ["med_0123456789abcdef": preview]), editable: true)
-        guard case let .initialize(_, value, _, _, _) = session.navigationFinished().commands.first else {
+        guard case let .initialize(_, value, _, _, _, _) = session.navigationFinished().commands.first else {
             throw NSError(domain: "Expected initialize", code: 1)
         }
         let json = try XCTUnwrap(value)
@@ -138,7 +179,7 @@ final class BlockNoteBridgeSessionTests: XCTestCase {
             document: standardDocument,
             editable: true
         )
-        guard case let .initialize(_, initializedJSON, _, _, profile) =
+        guard case let .initialize(_, initializedJSON, _, _, profile, _) =
             standardSession.navigationFinished().commands.first else {
             return XCTFail("Expected the complete Card initialize command")
         }
@@ -237,7 +278,7 @@ final class BlockNoteBridgeSessionTests: XCTestCase {
         )
 
         let initialization = try XCTUnwrap(session.navigationFinished().commands.first)
-        guard case let .initialize(_, runtimeJSON, _, _, profile) = initialization else {
+        guard case let .initialize(_, runtimeJSON, _, _, profile, _) = initialization else {
             return XCTFail("Expected an initialize command")
         }
         XCTAssertEqual(profile, .mergeArtifact)

@@ -509,6 +509,7 @@ import UIKit
 
 @MainActor
 private final class CardEditorShellFixtureActionRouter: ObservableObject {
+    @Published var didServeCanvasPhoto = false
     @Published var hasPendingChanges = false
     private(set) var hasBodyInteraction = false
     var onRequestInlineImage: () -> Void = {}
@@ -540,6 +541,7 @@ private enum CardEditorShellFixtureMode: String {
     case legacyHTML = "legacy-html"
     case bridgeFailure = "bridge-failure"
     case inlineImage = "inline-image"
+    case noteTools = "note-tools"
 }
 
 @MainActor
@@ -588,6 +590,13 @@ struct CardEditorShellFixtureScreen: View {
             initialSelection: initialSelection,
             initiallyFocused: false,
             initialCompatibilityBlock: blockedCode,
+            localImageSource: mode == .noteTools ? BlockNoteLocalImageSource(scheme: "chorai-note-media") { url in
+                guard url.absoluteString == "chorai-note-media://attachment/canvas-photo" else {
+                    throw URLError(.noPermissionsToReadFile)
+                }
+                actionRouter.didServeCanvasPhoto = true
+                return (Self.fixtureBackgroundData, "image/jpeg")
+            } : nil,
             onDocumentChanged: { _ in
                 guard actionRouter.hasBodyInteraction else { return }
                 actionRouter.markDirty()
@@ -659,6 +668,7 @@ struct CardEditorShellFixtureScreen: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Card editor shell")
                 .accessibilityIdentifier("screen.card-editor-shell")
+                .accessibilityValue(actionRouter.didServeCanvasPhoto ? "canvas-photo-served" : "")
                 .allowsHitTesting(false)
 
             if showCardActions {
@@ -845,6 +855,20 @@ struct CardEditorShellFixtureScreen: View {
             )
         }
 
+        if mode == .noteTools {
+            let json = #"""
+            [
+            {"id":"typed","type":"paragraph","props":{},"content":[{"type":"text","text":"Local notebook","styles":{}}],"children":[]},
+            {"id":"canvas-1","type":"canvas","props":{"assetId":"","snapshotUrl":"","sceneData":"{\"version\":1,\"strokes\":[{\"id\":\"s1\",\"tool\":\"ink\",\"color\":\"rgba(232, 242, 255, 0.96)\",\"width\":4,\"points\":[{\"x\":0.1,\"y\":0.25},{\"x\":0.4,\"y\":0.7}]}],\"objects\":[{\"id\":\"a\",\"type\":\"text\",\"x\":0.2,\"y\":0.3,\"text\":\"Capture\"},{\"id\":\"photo\",\"type\":\"image\",\"x\":0.64,\"y\":0.49,\"mediaRef\":\"med_0123456789abcdef\"}],\"connections\":[],\"viewport\":{\"x\":0.05,\"y\":-0.04,\"zoom\":1.2}}","updatedAt":"2026-12-19T12:00:00.000Z"},"children":[]},
+            {"id":"mindmap-1","type":"mindmap","props":{"graphData":"{\"nodes\":[{\"id\":\"root\",\"type\":\"mindmap\",\"position\":{\"x\":12.25,\"y\":0},\"data\":{\"label\":\"Light\",\"collapsed\":false}},{\"id\":\"child\",\"type\":\"mindmap\",\"position\":{\"x\":260,\"y\":0},\"data\":{\"label\":\"Shadows\"}}],\"edges\":[{\"id\":\"edge-1\",\"source\":\"root\",\"target\":\"child\",\"sourceHandle\":\"right\",\"targetHandle\":\"left\"}],\"viewport\":{\"x\":32,\"y\":160,\"zoom\":0.85}}","graphId":"","pendingGraphKey":"","snapshotUrl":"","updatedAt":"2026-12-19T12:00:00.000Z","fallbackText":"Light","versionToken":"","legacyAssetId":""},"children":[]}
+            ]
+            """#
+            return BlockNoteInitialDocument(
+                contentJSON: json, fallbackMarkdown: "Local notebook",
+                displayURLsByMediaReference: ["med_0123456789abcdef": "chorai-note-media://attachment/canvas-photo"]
+            )
+        }
+
         if mode == .inlineImage {
             let configuredURL = ProcessInfo.processInfo.environment[
                 "CHORAI_CARD_EDITOR_FIXTURE_INLINE_IMAGE_URL"
@@ -907,7 +931,7 @@ private extension CardEditorShellFixtureMode {
             return ["archive"]
         case .longTag:
             return ["this-is-an-intentionally-long-tag-that-must-compress"]
-        case .empty, .legacyHTML, .bridgeFailure, .inlineImage:
+        case .empty, .legacyHTML, .bridgeFailure, .inlineImage, .noteTools:
             return []
         }
     }
