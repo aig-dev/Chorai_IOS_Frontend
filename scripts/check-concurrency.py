@@ -205,12 +205,14 @@ def main():
         products = Path(directory)
         common = ["xcodebuild", "-quiet", "-project", "ArcNote.xcodeproj",
                   "-derivedDataPath", str(products / "DerivedData"),
-                  "-clonedSourcePackagesDirPath", str(output / "SourcePackages"), "CODE_SIGNING_ALLOWED=NO"]
+                  "-clonedSourcePackagesDirPath", str(output / "SourcePackages")]
+        # Generic builds need no signature. Installed simulator hosts do need
+        # Xcode’s ad hoc signing for Keychain access after a relaunch.
         for configuration in CONFIGURATIONS:
             scheme = "ArcNote Production" if configuration != "Debug" else "ArcNote"
             run(output, f"build-{configuration}", common + [
                 "-scheme", scheme, "-configuration", configuration,
-                "-destination", "generic/platform=iOS Simulator", "build",
+                "-destination", "generic/platform=iOS Simulator", "CODE_SIGNING_ALLOWED=NO", "build",
             ])
 
         if device:

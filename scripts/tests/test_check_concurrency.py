@@ -92,6 +92,12 @@ class ConcurrencyRunnerTests(unittest.TestCase):
     def test_all_requested_cases_pass(self):
         self.run_gate(result_tree())
 
+    def test_simulator_tests_preserve_ad_hoc_entitlements_for_keychain(self):
+        self.run_gate(result_tree())
+        self.assertIn("CODE_SIGNING_ALLOWED=NO", self.commands["build-Release"])
+        for label in ("tests-App", "tests-EditorUI"):
+            self.assertNotIn("CODE_SIGNING_ALLOWED=NO", self.commands[label])
+
     def test_misspelled_selector_cannot_pass_with_remaining_green_cases(self):
         selectors = DEFAULT_SELECTORS[:-1] + (DEFAULT_SELECTORS[-1] + "Misspelled",)
         with self.assertRaisesRegex(RuntimeError, "Misspelled"):

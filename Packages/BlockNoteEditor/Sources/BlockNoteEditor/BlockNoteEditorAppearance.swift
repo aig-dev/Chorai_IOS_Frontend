@@ -76,7 +76,7 @@ enum BlockNoteEditorAppearance {
     .ios-readonly-custom-block__kind { color: var(--chorai-editor-gold); }
     .ios-blocknote-view .bn-editor[contenteditable="false"] .bn-block-content.ProseMirror-selectednode > *,
     .ios-blocknote-view .bn-editor[contenteditable="false"] .ProseMirror-selectednode > .bn-block-content > * {
-        outline: none;
+        outline: 0 none;
     }
     """
 

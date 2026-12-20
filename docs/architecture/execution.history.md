@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-12-20 — Simulator signing and reader selection
+
+The unsigned simulator host lost the Keychain session after a rejected deletion. The same test passed with the simulator signature, including the unknown-outcome branch. A WebKit probe also reproduced a three-pixel computed outline on a read-only selection. The original zero- and four-pixel assertions both pass now. Verified the 24 gate runner checks and the complete Swift 6 gate on iPhone 17, iOS 27.2.
+
 ## 2026-12-20 — Public and private signup
 
 The welcome and sign-in routes now share the build selection. Email, Google and Apple apply the same code rules. The public fixture rejects a request containing either a code or an idempotency key. On a dedicated iPhone 17 simulator, 15 offline account journeys and seven private invitation flows passed, including public signup and native back navigation. These fixtures do not use live email or provider credentials.

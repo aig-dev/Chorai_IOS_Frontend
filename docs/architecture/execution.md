@@ -1,5 +1,9 @@
 # iOS execution boundaries
 
+## Simulator signing and reader selection
+
+The three generic simulator builds run without signing. Installed test hosts use Xcode’s simulator signature so the tests can store their synthetic login in the Keychain across a relaunch. The read-only editor sets a zero-width selection outline explicitly. The editable selection remains four pixels wide.
+
 ## Account entry
 
 `CHORAI_ACCESS_MODE` is an optional build setting read through `ChoraiAccessMode`. Missing, unknown and `private_beta` values keep the invitation screen. Only `open` and `public_beta` go straight to the existing signup form, omit any stored product code and leave referral rewards separate. Both welcome and returning users reach the same destination. The API checks the current product policy inside registration. A build setting cannot grant access or bypass the signed-in access gate.
