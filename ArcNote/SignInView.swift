@@ -13,6 +13,7 @@ import GoogleSignIn
 import AuthenticationServices
 
 struct SignInView: View {
+    @Environment(\.signupRequiresCode) private var signupRequiresCode
     @Environment(\.authEntryOverrides) private var authEntryOverrides
     @FocusState private var focusedField: Field?
     private enum Field { case email, password, visiblePassword }
@@ -136,15 +137,7 @@ struct SignInView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 NavigationLink("Sign Up") {
-                    if let overrides = authEntryOverrides {
-                        PrivateBetaEntryView(
-                            preflighter: overrides.preflighter,
-                            codeStore: overrides.codeStore,
-                            returnsToSignIn: true
-                        )
-                    } else {
-                        PrivateBetaEntryView(returnsToSignIn: true)
-                    }
+                    SignupEntryView(returnsToSignIn: true)
                 }
                 .font(.subheadline)
                 .accessibilityIdentifier("signin.sign-up")
@@ -442,7 +435,7 @@ struct SignInView: View {
     }
 
     private func pendingAccessPair() -> (code: String?, key: String?) {
-        guard let code = (authEntryOverrides?.codeStore ?? KeychainStore.shared).load() else {
+        guard signupRequiresCode, let code = (authEntryOverrides?.codeStore ?? KeychainStore.shared).load() else {
             return (nil, nil)
         }
         if accessKeyCode != code {

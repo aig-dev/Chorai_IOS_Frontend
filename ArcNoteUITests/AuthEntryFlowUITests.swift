@@ -10,6 +10,34 @@ final class AuthEntryFlowUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testPublicBetaSignupFromWelcomeNeedsNoCodeOrStoredInvitation() {
+        let app = launch(signupMode: "public_beta")
+        openSignup(app, requiresCode: false)
+        XCTAssertFalse(app.textFields["private-beta.code"].exists)
+        type("public@example.invalid", into: app.textFields["signup.email"])
+        app.buttons["signup.continue"].tap()
+        enterCodeAndUsername(app)
+        typeSignupPassword(password, fieldID: "signup.password", in: app)
+        app.buttons["signup.continue"].tap()
+        typeSignupPassword(password, fieldID: "signup.confirm-password", in: app)
+        app.buttons["signup.create-account"].tap()
+        let skip = app.buttons["interests.skip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 5))
+        skip.tap()
+        XCTAssertTrue(app.staticTexts["auth-entry.fixture.complete"].waitForExistence(timeout: 5))
+    }
+
+    func testOpenSignupFromSignInPreservesReturnPath() {
+        let app = launch(startsWithSignIn: true, signupMode: "open")
+        let signUp = app.buttons["signin.sign-up"]
+        XCTAssertTrue(signUp.waitForExistence(timeout: 10))
+        signUp.tap()
+        XCTAssertTrue(app.textFields["signup.email"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["private-beta.code"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.textFields["signin.email"].waitForExistence(timeout: 5))
+    }
+
     func testEmailSignupRecoversFromSendFailureAndSkipsInterests() {
         let app = launch(failFirstSend: true)
         openSignup(app)
@@ -330,9 +358,10 @@ final class AuthEntryFlowUITests: XCTestCase {
     }
 
     private func launch(failFirstSend: Bool = false, startsWithSignIn: Bool = false,
-                        largeText: Bool = false, dark: Bool = false) -> XCUIApplication {
+                        largeText: Bool = false, dark: Bool = false, signupMode: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-test-auth-entry"]
+        if let signupMode { app.launchEnvironment["CHORAI_AUTH_ENTRY_MODE"] = signupMode }
         if largeText {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         }
@@ -353,7 +382,7 @@ final class AuthEntryFlowUITests: XCTestCase {
         login.tap()
     }
 
-    private func openSignup(_ app: XCUIApplication) {
+    private func openSignup(_ app: XCUIApplication, requiresCode: Bool = true) {
         let next = app.buttons["welcome.next"]
         XCTAssertTrue(next.waitForExistence(timeout: 10))
         next.tap()
@@ -363,7 +392,7 @@ final class AuthEntryFlowUITests: XCTestCase {
         let join = app.buttons["welcome.join-private-beta"]
         XCTAssertTrue(join.waitForExistence(timeout: 5))
         join.tap()
-        enterPrivateBetaCode(app)
+        if requiresCode { enterPrivateBetaCode(app) }
     }
 
     private func enterPrivateBetaCode(_ app: XCUIApplication) {

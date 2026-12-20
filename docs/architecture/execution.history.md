@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-12-20 — Public and private signup
+
+The welcome and sign-in routes now share the build selection. Email, Google and Apple apply the same code rules. The public fixture rejects a request containing either a code or an idempotency key. On a dedicated iPhone 17 simulator, 15 offline account journeys and seven private invitation flows passed, including public signup and native back navigation. These fixtures do not use live email or provider credentials.
+
 ## 2026-12-02 — Explicit image Merge rejection and retained task recovery
 
 First release closes image inputs at the server because production media acceptance is unavailable. The client discards only the exact rejected pending create, restores an existing replaced task and offers a clear way back. Unknown creation outcomes keep their prior recovery behavior. Review reproduced and fixed accidental removal of a confirmed predecessor. The view's state identifier now belongs to its heading, preserving the Choose notes button identifier.

@@ -128,6 +128,26 @@ struct AccessGateView: View {
     }
 }
 
+/// The build selects the entry screen. Go checks the current policy again
+/// when creating an actor or returning an authenticated access state.
+struct SignupEntryView: View {
+    @Environment(\.authEntryOverrides) private var overrides
+    @Environment(\.signupRequiresCode) private var signupRequiresCode
+    var returnsToSignIn = false
+
+    var body: some View {
+        if signupRequiresCode {
+            PrivateBetaEntryView(
+                preflighter: overrides?.preflighter ?? NetworkAccess.shared,
+                codeStore: overrides?.codeStore ?? KeychainStore.shared,
+                returnsToSignIn: returnsToSignIn
+            )
+        } else {
+            SignUpView()
+        }
+    }
+}
+
 @MainActor
 struct PrivateBetaEntryView: View {
     @Environment(\.dismiss) private var dismiss

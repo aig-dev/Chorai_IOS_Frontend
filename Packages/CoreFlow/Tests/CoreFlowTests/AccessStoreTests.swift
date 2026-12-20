@@ -4,6 +4,15 @@ import XCTest
 
 @MainActor
 final class AccessStoreTests: XCTestCase {
+    func testOnlyExplicitPublicModesSkipSignupAccessCode() {
+        for mode in ["open", "public_beta"] {
+            XCTAssertFalse(AuthAccessPair.isRequiredForSignup(mode: mode))
+        }
+        for mode: String? in [nil, "", "private_beta", "open ", "unavailable", "other"] {
+            XCTAssertTrue(AuthAccessPair.isRequiredForSignup(mode: mode))
+        }
+    }
+
     func testCaptureAcceptsOnlyCanonicalJoinURL() {
         let service = AccessServiceStub()
         let codes = CodeMemoryStore()

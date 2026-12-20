@@ -124,7 +124,11 @@ final class IOSAccessSourceTests: XCTestCase {
         XCTAssertTrue(gate.contains("private-beta.continue"))
         XCTAssertTrue(gate.contains("(9...64).contains(trimmedCode.count)"))
         XCTAssertTrue(gate.contains("TextField(\"CRAI-XXXX\", text: $code)"))
-        XCTAssertTrue(content.contains("PrivateBetaEntryView"))
+        XCTAssertTrue(content.contains("SignupEntryView()"))
+        XCTAssertTrue(gate.contains("if signupRequiresCode {"))
+        XCTAssertTrue(gate.contains("PrivateBetaEntryView("))
+        XCTAssertTrue(try source("ArcNote/SignInView.swift").contains("SignupEntryView(returnsToSignIn: true)"))
+        XCTAssertTrue(try source("ArcNote/Info.plist").contains("$(CHORAI_ACCESS_MODE)"))
         XCTAssertFalse(signup.contains("signup.access-code"))
         XCTAssertFalse(signup.contains("placeholder: \"CRAI-XXXX\""))
     }
@@ -138,7 +142,9 @@ final class IOSAccessSourceTests: XCTestCase {
         XCTAssertTrue(signup.contains("case .code: showUsername = true"))
         XCTAssertTrue(signup.contains("case .confirm: createAccount()"))
         XCTAssertTrue(signup.contains("guard draft.canRegister"))
-        XCTAssertTrue(signup.contains("guard pair.code != nil, pair.key != nil"))
+        XCTAssertTrue(signup.contains("guard signupRequiresCode else { return (nil, nil) }"))
+        let check = "guard !signupRequiresCode || (pair.code != nil && pair.key != nil)"
+        XCTAssertEqual(signup.components(separatedBy: check).count - 1, 3)
         XCTAssertTrue(signup.contains("AuthManager.shared.register("))
         XCTAssertTrue(signup.contains("verificationCode: draft.code"))
         XCTAssertTrue(signup.contains("let appleLoginRequest = AppleLoginRequest("))

@@ -59,6 +59,7 @@ struct SignUpView: View {
     private typealias PendingRequest = SignUpFormState.PendingRequest
     private typealias StepError = SignUpFormState.StepError
 
+    @Environment(\.signupRequiresCode) private var signupRequiresCode
     @Environment(\.authEntryOverrides) private var authEntryOverrides
     @StateObject private var model: SignUpFormState
     @State private var showCode = false
@@ -118,6 +119,10 @@ struct SignUpView: View {
         page(.email)
             .navigationDestination(isPresented: $showCode) { codePage }
             .onAppear {
+                guard signupRequiresCode else {
+                    codeStore.clear()
+                    return
+                }
                 let code = initialAccessCode.trimmingCharacters(in: .whitespacesAndNewlines)
                 if (9...64).contains(code.count) {
                     codeStore.save(code)
@@ -336,7 +341,7 @@ struct SignUpView: View {
         }
 
         let pair = currentAccessPair()
-        guard pair.code != nil, pair.key != nil else {
+        guard !signupRequiresCode || (pair.code != nil && pair.key != nil) else {
             showError("Enter a Product Access Code before creating an account.", on: .confirm)
             return
         }
@@ -390,6 +395,7 @@ struct SignUpView: View {
     }
 
     private func currentAccessPair() -> (code: String?, key: String?) {
+        guard signupRequiresCode else { return (nil, nil) }
         let code = codeStore.load()?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let code, (9...64).contains(code.count) else { return (nil, nil) }
         if accessKeyCode != code {
@@ -480,7 +486,7 @@ struct SignUpView: View {
 
     private func handleGoogleLoginResponse(idToken: String, operation: PendingRequest) {
         let pair = currentAccessPair()
-        guard pair.code != nil, pair.key != nil else {
+        guard !signupRequiresCode || (pair.code != nil && pair.key != nil) else {
             showMissingProviderAccessCode()
             return
         }
@@ -527,7 +533,7 @@ struct SignUpView: View {
                         )
                     )
                     let pair = currentAccessPair()
-                    guard pair.code != nil, pair.key != nil else {
+                    guard !signupRequiresCode || (pair.code != nil && pair.key != nil) else {
                         showMissingProviderAccessCode()
                         return
                     }

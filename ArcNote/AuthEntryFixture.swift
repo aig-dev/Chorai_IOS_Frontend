@@ -10,6 +10,7 @@ enum AuthEntryDestination {
 /// Account entry uses its live dependencies when this value is absent.
 @MainActor
 struct AuthEntryOverrides {
+    let signupMode: String
     let preflighter: any AccessCodePreflighting
     let codeStore: any CodeStoring
     let login: (String, String) -> AnyPublisher<AuthResponse, NetworkError>
@@ -30,6 +31,12 @@ private struct AuthEntryOverridesKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    var signupRequiresCode: Bool {
+        let mode = authEntryOverrides?.signupMode
+            ?? (Bundle.main.object(forInfoDictionaryKey: "ChoraiAccessMode") as? String)
+        return AuthAccessPair.isRequiredForSignup(mode: mode)
+    }
+
     var authEntryOverrides: AuthEntryOverrides? {
         get { self[AuthEntryOverridesKey.self] }
         set { self[AuthEntryOverridesKey.self] = newValue }
@@ -89,6 +96,7 @@ struct AuthEntryFixtureScreen: View {
 
     private var overrides: AuthEntryOverrides {
         AuthEntryOverrides(
+            signupMode: service.signupMode,
             preflighter: AuthEntryFixturePreflight(),
             codeStore: codeStore,
             login: service.login,
@@ -107,6 +115,7 @@ struct AuthEntryFixtureScreen: View {
 @MainActor
 private final class AuthEntryFixtureService: ObservableObject {
     static let actorID = "offline-auth-fixture"
+    let signupMode = ProcessInfo.processInfo.environment["CHORAI_AUTH_ENTRY_MODE"] ?? "private_beta"
     private var sentTo: String?
     private var failNextSend =
         ProcessInfo.processInfo.environment["CHORAI_AUTH_ENTRY_FAIL_FIRST_SEND"] == "1"
@@ -142,8 +151,11 @@ private final class AuthEntryFixtureService: ObservableObject {
         accessCode: String?,
         idempotencyKey: String?
     ) -> AnyPublisher<AuthResponse, NetworkError> {
-        guard accessCode == AuthEntryFixturePreflight.acceptedCode,
-              idempotencyKey?.isEmpty == false else {
+        let requiresCode = AuthAccessPair.isRequiredForSignup(mode: signupMode)
+        let valid = requiresCode
+            ? accessCode == AuthEntryFixturePreflight.acceptedCode && idempotencyKey?.isEmpty == false
+            : accessCode == nil && idempotencyKey == nil
+        guard valid else {
             return response(.failure(.forbidden))
         }
         guard email == sentTo, verificationCode == "123456" else {
@@ -177,9 +189,9 @@ private final class AuthEntryFixtureService: ObservableObject {
                 ),
                 isNewUser: isNewUser,
                 productAccess: AccessState(
-                    mode: "private_beta",
+                    mode: signupMode,
                     status: "allowed",
-                    scope: "product_full",
+                    scope: signupMode == "private_beta" ? "product_full" : nil,
                     reasonCode: nil
                 )
             )

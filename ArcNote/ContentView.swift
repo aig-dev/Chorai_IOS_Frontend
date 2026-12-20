@@ -12,6 +12,7 @@ import CoreFlow
 import AuthenticationServices
 
 struct ContentView: View {
+    @Environment(\.signupRequiresCode) private var signupRequiresCode
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var authManager = AuthManager.shared
     @StateObject private var localNotes = LocalNotesController.shared
@@ -46,6 +47,7 @@ struct ContentView: View {
         }
         .onAppear {
             if authManager.isAuthenticated { canOpenReturningSignIn = false }
+            if !signupRequiresCode && !authManager.isAuthenticated { accessStore.clear() }
             authManager.verifyRestoredSession()
         }
         .onChange(of: authManager.isAuthenticated) { authenticated in
@@ -57,6 +59,7 @@ struct ContentView: View {
             }
         }
         .onOpenURL { url in
+            guard signupRequiresCode || authManager.isAuthenticated else { return }
             _ = accessStore.capture(url)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("UnauthorizedError"))) { _ in
@@ -274,7 +277,7 @@ struct ContentView: View {
     }
 
     private func pendingAccessPair() -> (code: String?, key: String?) {
-        guard let code = KeychainStore.shared.load() else {
+        guard signupRequiresCode, let code = KeychainStore.shared.load() else {
             return (nil, nil)
         }
         if accessKeyCode != code {
@@ -381,7 +384,6 @@ struct ContentView_Previews: PreviewProvider {
 }
 
 struct ChoraiWelcomeView: View {
-    @Environment(\.authEntryOverrides) private var authEntryOverrides
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("chorai_introduction_seen") private var introductionSeen = false
     @State private var showSplash = true
@@ -390,7 +392,7 @@ struct ChoraiWelcomeView: View {
     @State private var page = 0
     @State private var direction: CGFloat = 1
     @State private var showSignIn = false
-    @State private var showPrivateBeta = false
+    @State private var showSignup = false
 
     var onLogin: (() -> Void)? = nil
     var onStart: (() -> Void)? = nil
@@ -422,11 +424,8 @@ struct ChoraiWelcomeView: View {
         .background((page == 2 ? sparkBackground : ChoraiTheme.background).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(isPresented: $showSignIn) { SignInView() }
-        .navigationDestination(isPresented: $showPrivateBeta) {
-            PrivateBetaEntryView(
-                preflighter: authEntryOverrides?.preflighter ?? NetworkAccess.shared,
-                codeStore: authEntryOverrides?.codeStore ?? KeychainStore.shared
-            )
+        .navigationDestination(isPresented: $showSignup) {
+            SignupEntryView()
         }
         .task(id: reduceMotion) {
             guard !didFinishStartup else { return }
@@ -560,7 +559,7 @@ struct ChoraiWelcomeView: View {
                 move(to: page + 1)
             } else {
                 markIntroductionSeen()
-                if let onStart { onStart() } else { showPrivateBeta = true }
+                if let onStart { onStart() } else { showSignup = true }
             }
         } label: {
             Text(page == slides.count - 1 ? "Get started" : "Next")

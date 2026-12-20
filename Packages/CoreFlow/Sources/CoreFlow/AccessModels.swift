@@ -114,6 +114,10 @@ public protocol AccessCodePreflighting: Sendable {
 }
 
 public struct AuthAccessPair: Equatable, Sendable {
+    public static func isRequiredForSignup(mode: String?) -> Bool {
+        mode != "open" && mode != "public_beta"
+    }
+
     public let code: String
     public let idempotencyKey: String
 
