@@ -307,10 +307,21 @@ final class NetworkManager: ObservableObject, Sendable {
     ) -> DataRequest {
         dispatchPrecondition(condition: .onQueue(.main))
         isLoading = true
-        return session.request(
+        let request = session.request(
             "\(baseURL)\(endpoint)", method: method, parameters: parameters,
-            encoding: encoding, headers: authorizedHeaders(extra: headers)
-        ).validate().responseData(queue: responseDecodeQueue) { response in
+            encoding: encoding, headers: isCredentialExchange ? headers : authorizedHeaders(extra: headers),
+            requestModifier: { request in
+                guard isCredentialExchange else { return }
+                request.httpShouldHandleCookies = false
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+                request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+                request.setValue("application/json", forHTTPHeaderField: "Accept")
+            }
+        )
+        if isCredentialExchange {
+            request.redirect(using: Redirector(behavior: .doNotFollow)).cacheResponse(using: ResponseCacher.doNotCache)
+        }
+        return request.validate().responseData(queue: responseDecodeQueue) { response in
             let prepared = self.prepareResponse(response, as: responseType, isCredentialExchange: isCredentialExchange)
             DispatchQueue.main.async {
                 guard acceptResult() else { return }
@@ -577,17 +588,17 @@ extension NetworkManager {
             request.httpBody = try JSONEncoder().encode(credential.fields)
         case .status(let proof):
             request.setValue(proof, forHTTPHeaderField: "X-Account-Proof")
-        case let .apply(proof, requestID, _), let .restore(proof, requestID):
-            if case let .apply(_, _, session) = action {
+        case let .apply(proof, requestID, _, _), let .restore(proof, requestID):
+            var body: [String: Any] = ["request_id": requestID.uuidString.lowercased(), "confirm": true]
+            if case let .apply(_, _, session, code) = action {
+                if let code, !code.isEmpty { body["apple_authorization_code"] = code }
                 request.setValue("Bearer " + session, forHTTPHeaderField: "Authorization")
             } else {
                 request.url = url.appendingPathComponent("restore")
             }
             request.httpMethod = "POST"
             request.setValue(proof, forHTTPHeaderField: "X-Account-Proof")
-            request.httpBody = try JSONSerialization.data(withJSONObject: [
-                "request_id": requestID.uuidString.lowercased(), "confirm": true
-            ])
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
         request.httpShouldHandleCookies = false
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -2820,6 +2831,9 @@ extension NetworkManager {
         var parameters: Parameters = [
             "identity_token": loginRequest.identityToken
         ]
+        if !loginRequest.authorizationCode.isEmpty {
+            parameters["authorization_code"] = loginRequest.authorizationCode
+        }
         let fullName = [loginRequest.userInfo.name.firstName, loginRequest.userInfo.name.lastName]
             .filter { !$0.isEmpty }
             .joined(separator: " ")

@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Foundation
 import Combine
 import CoreFlow
@@ -131,7 +132,7 @@ final class AuthManager: ObservableObject {
     }
     #endif
     
-    func saveUserSession(_ authResponse: AuthResponse) {
+    func saveUserSession(_ authResponse: AuthResponse, appleUserID: String? = nil) {
         deletionNotice = nil
         isRequestingDeletion = false
         UserProfileManager.shared.resetSession()
@@ -153,7 +154,6 @@ final class AuthManager: ObservableObject {
         verifiedToken = userData.token
         sessionPhase = .verified
 
-        print("用户\(userData.user.id),登录成功")
         let user = userData.user
         currentUser = user
         isLoggedIn = true
@@ -161,7 +161,7 @@ final class AuthManager: ObservableObject {
 
         // 保存到UserDefaults
         userDefaults.set(true, forKey: "is_logged_in")
-        SessionTokenStore.save(userData.token)
+        SessionTokenStore.save(userData.token, appleUserID: appleUserID)
         userDefaults.removeObject(forKey: "auth_token")
         persistUserProjection(user)
 
@@ -373,12 +373,32 @@ final class AuthManager: ObservableObject {
     }
     
     func appleLogin(request: AppleLoginRequest) -> AnyPublisher<AuthResponse, NetworkError> {
+        let appleUserID = request.appleUserID
         return networkManager.appleLogin(loginRequest: request)
             .receive(on: DispatchQueue.main)
             .handleEvents(receiveOutput: { [weak self] response in
-                self?.saveUserSession(response)
+                self?.saveUserSession(response, appleUserID: appleUserID)
             })
             .eraseToAnyPublisher()
+    }
+
+    // A notification alone has no account identity. Ask Apple about the
+    // exact credential for this session before retiring local access.
+    func checkAppleCredential(
+        network: NetworkManager = .shared,
+        state: @MainActor (String) async throws -> ASAuthorizationAppleIDProvider.CredentialState = {
+            try await ASAuthorizationAppleIDProvider().credentialState(forUserID: $0)
+        }
+    ) async {
+        guard !isRequestingDeletion, let token = authToken,
+              let user = SessionTokenStore.appleUserID(for: token) else { return }
+        let generation = sessionGeneration
+        guard let current = try? await state(user), current == .revoked || current == .notFound,
+              !Task.isCancelled, !isRequestingDeletion,
+              generation == sessionGeneration, token == authToken else { return }
+        let logout = network.logoutCurrentSession(presentsError: false)
+        invalidateLocalSession(clearCode: true)
+        _ = try? await NetworkManager.firstValue(logout)
     }
 
     func applyAccess(_ state: AccessState) {
@@ -524,7 +544,22 @@ enum SessionTokenStore {
         return token
     }
 
-    static func save(_ token: String) {
+    // The provider ID and the bearer belong to the same Keychain item.
+    // Legacy sessions have no generic attribute. Non-Apple logins replace it.
+    static func appleUserID(for token: String) -> String? {
+        var query = baseQuery()
+        query[kSecReturnAttributes as String] = true
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let item = result as? [String: Any],
+              item[kSecValueData as String] as? Data == Data(token.utf8),
+              let bytes = item[kSecAttrGeneric as String] as? Data, !bytes.isEmpty else { return nil }
+        return String(data: bytes, encoding: .utf8)
+    }
+
+    static func save(_ token: String, appleUserID: String? = nil) {
         guard let data = token.data(using: .utf8), !token.isEmpty else {
             return
         }
@@ -532,6 +567,7 @@ enum SessionTokenStore {
         var query = baseQuery()
         let attributes: [String: Any] = [
             kSecValueData as String: data,
+            kSecAttrGeneric as String: Data((appleUserID ?? "").utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
 

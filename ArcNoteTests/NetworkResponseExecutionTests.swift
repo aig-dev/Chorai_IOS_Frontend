@@ -1,4 +1,5 @@
 import XCTest
+import AuthenticationServices
 import Combine
 import Alamofire
 import CoreFlow
@@ -72,13 +73,110 @@ final class NetworkResponseExecutionTests: XCTestCase {
         throw URLError(.timedOut)
     }
 
-    private func signInForDeletion(_ id: String) {
+    private func signInForDeletion(_ id: String, appleUserID: String? = nil) {
         AuthManager.shared.saveUserSession(AuthResponse(success: true, message: nil, data: AuthResponseData(
             token: "token-" + id,
             user: User(id: id, username: "Reader", email: "", avatar: nil, bio: nil, credit: 0,
                        createdAt: "2026-01-01T00:00:00Z"),
             isNewUser: false,
-            productAccess: AccessState(mode: "private_beta", status: "allowed", scope: "product_full", reasonCode: nil))))
+            productAccess: AccessState(mode: "private_beta", status: "allowed", scope: "product_full", reasonCode: nil))), appleUserID: appleUserID)
+    }
+
+    func testAppleLoginTransmitsCodeOnlyInANonCachingRequestBody() async throws {
+        let fixture = HTTPFixture()
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        network.setAuthToken("unrelated")
+        let request = AppleLoginRequest(identityToken: "identity", authorizationCode: "fresh-apple-code",
+                                        userInfo: AppleUserInfo(name: AppleName(firstName: "", lastName: "")),
+                                        appleUserID: "local-user")
+        let operation = Task { try await NetworkManager.firstValue(network.appleLogin(loginRequest: request)) }
+        let wire = try await waitForDeletionRequest(fixture, at: 0)
+        XCTAssertNil(wire.url?.query)
+        XCTAssertEqual(wire.url?.path, "/api/auth/apple-login")
+        XCTAssertEqual(wire.httpMethod, "POST")
+        XCTAssertFalse(wire.httpShouldHandleCookies)
+        XCTAssertNil(wire.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(wire.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: requestBody(wire)),
+                       ["identity_token": "identity", "authorization_code": "fresh-apple-code"])
+        fixture.respond(#"{"success":false,"error_code":"INVALID_CREDENTIALS"}"#, status: 401)
+        do {
+            _ = try await operation.value
+            XCTFail("Rejected login returned an authenticated response")
+        } catch {}
+    }
+
+    func testAppleDeletionOnlyUsesANewGrantOnExplicitConfirmation() async throws {
+        let fixture = HTTPFixture()
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        let auth = AuthManager.shared
+        signInForDeletion("act_test")
+        defer { auth.invalidateLocalSession() }
+        let flow = AccountDeletionFlow(intent: .request, network: network)
+        for (position, code) in ["discarded", "current-grant"].enumerated() {
+            let check = Task { await flow.verify(.apple("identity", authorizationCode: code)) }
+            let request = try await waitForDeletionRequest(fixture, at: position)
+            XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: requestBody(request)), ["identity_token": "identity"])
+            fixture.respond(#"{"success":true,"data":{"state":"active","account_id":"act_test","proof":"test-proof"}}"#, at: position)
+            await check.value
+            XCTAssertEqual(flow.step, .review)
+            if position == 0 { flow.reset() }
+        }
+        let apply = Task { await flow.confirm() }
+        let wire = try await waitForDeletionRequest(fixture, at: 2)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: requestBody(wire)) as? [String: Any])
+        XCTAssertEqual(json["apple_authorization_code"] as? String, "current-grant")
+        XCTAssertEqual(json.count, 3)
+        XCTAssertNil(wire.url?.query)
+        fixture.fail(at: 2)
+        let recovery = try await waitForDeletionRequest(fixture, at: 3)
+        XCTAssertEqual(recovery.httpMethod, "GET")
+        XCTAssertNil(recovery.httpBody)
+        XCTAssertNil(recovery.url?.query)
+        fixture.respond(#"{"success":true,"data":{"state":"active","account_id":"act_test"}}"#, at: 3)
+        await apply.value
+        XCTAssertFalse(String(describing: UserDefaults.standard.dictionaryRepresentation()).contains("current-grant"))
+    }
+
+    func testAppleRevocationSurvivesRestartAndCannotClearANewLogin() async throws {
+        let fixture = HTTPFixture()
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        let auth = AuthManager.shared
+        defer { auth.invalidateLocalSession() }
+        signInForDeletion("first", appleUserID: "provider-subject")
+        auth.loadUserSession()
+        XCTAssertEqual(SessionTokenStore.load(), "token-first")
+        await auth.checkAppleCredential(network: network) { user in
+            XCTAssertEqual(user, "provider-subject")
+            return .authorized
+        }
+        await auth.checkAppleCredential(network: network) { _ in throw URLError(.notConnectedToInternet) }
+        XCTAssertTrue(auth.isAuthenticated)
+        await auth.checkAppleCredential(network: network) { _ in
+            self.signInForDeletion("second")
+            return .revoked
+        }
+        await auth.checkAppleCredential(network: network) { _ in
+            XCTFail("A non-Apple login queried the previous authorization")
+            return .revoked
+        }
+        XCTAssertEqual(auth.currentUser?.id, "second")
+        XCTAssertEqual(fixture.count, 0)
+        signInForDeletion("first", appleUserID: "provider-subject")
+        network.setAuthToken("token-first")
+        let checking = Task {
+            await auth.checkAppleCredential(network: network) { _ in .revoked }
+        }
+        let logout = try await waitForDeletionRequest(fixture, at: 0)
+        XCTAssertEqual(logout.url?.path, "/api/auth/logout")
+        XCTAssertEqual(logout.value(forHTTPHeaderField: "Authorization"), "Bearer token-first")
+        XCTAssertFalse(auth.isLoggedIn)
+        XCTAssertFalse(auth.canOpenLocalNotes)
+        XCTAssertNil(SessionTokenStore.load())
+        signInForDeletion("third")
+        fixture.respond(#"{"success":true}"#)
+        await checking.value
+        XCTAssertEqual(auth.currentUser?.id, "third")
     }
 
     private func aiStatus(revision: Int = 0, enabled: Bool = false, pending: Bool = false, stale: Bool = false) -> String {
@@ -280,7 +378,7 @@ final class NetworkResponseExecutionTests: XCTestCase {
             let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
             network.setAuthToken("must-not-leak")
             let flow = AccountDeletionFlow(intent: .status, network: network)
-            let verification = Task { await flow.verify(.apple("new-test-token")) }
+            let verification = Task { await flow.verify(.apple("new-test-token", authorizationCode: "not-for-recovery")) }
             _ = try await waitForDeletionRequest(fixture, at: 0)
             fixture.respond(#"{"success":true,"data":{\#(pending),"proof":"fresh-recovery"}}"#)
             await verification.value
@@ -296,6 +394,7 @@ final class NetworkResponseExecutionTests: XCTestCase {
             let json = try XCTUnwrap(JSONSerialization.jsonObject(with: requestBody(request)) as? [String: Any])
             XCTAssertEqual(json["request_id"] as? String, id)
             XCTAssertEqual(json["confirm"] as? Bool, true)
+            XCTAssertNil(json["apple_authorization_code"])
             if expired {
                 fixture.respond(#"{"success":false,"error_code":"ACCOUNT_DELETION_EXPIRED"}"#, status: 410, at: 1)
             } else {

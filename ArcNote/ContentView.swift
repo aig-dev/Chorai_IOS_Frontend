@@ -49,6 +49,7 @@ struct ContentView: View {
             if authManager.isAuthenticated { canOpenReturningSignIn = false }
             if !signupRequiresCode && !authManager.isAuthenticated { accessStore.clear() }
             authManager.verifyRestoredSession()
+            Task { await authManager.checkAppleCredential() }
         }
         .onChange(of: authManager.isAuthenticated) { authenticated in
             if authenticated { canOpenReturningSignIn = false }
@@ -56,7 +57,11 @@ struct ContentView: View {
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 authManager.verifyRestoredSession(force: true)
+                Task { await authManager.checkAppleCredential() }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
+            Task { await authManager.checkAppleCredential() }
         }
         .onOpenURL { url in
             guard signupRequiresCode || authManager.isAuthenticated else { return }
@@ -256,6 +261,7 @@ struct ContentView: View {
                             identityToken: identityTokenString,
                             authorizationCode: authorizationCodeString,
                             userInfo: appleUserInfo,
+                            appleUserID: appleIDCredential.user,
                             accessCode: pair.code,
                             idempotencyKey: pair.key
                         )

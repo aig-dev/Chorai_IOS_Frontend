@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-12-20 — Sign in with Apple and account recovery
+
+Five local network and session tests cover wire fields, reauthentication, restoration, lost responses and an account switch while checking an Apple credential. The Go fixture covers registration, device receipts and account recovery without live Apple or push services. Swift 6 and the 14 simulator UI cases passed. Apple-issued credentials and signed device behavior remain release checks.
+
 ## 2026-12-20 — Isolated API acceptance
 
 Verified all six protocol 3 synchronization tests against the Go API, PostgreSQL and versioned local objects. The iPhone 17 simulator passed both account journeys. The server verified a single invitation claim, retired registrations, a restoration receipt and no remaining active sessions for the tested accounts. The default suite skips these opt-in journeys without private fixtures.

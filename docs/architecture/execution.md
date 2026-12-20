@@ -1,5 +1,11 @@
 # iOS execution boundaries
 
+## Sign in with Apple and account recovery
+
+Apple sign-in sends the authorization code with the identity token only in the POST body. Credential exchanges omit cookies and unrelated bearer tokens, refuse redirects and disable caching. The Apple user identifier stays with the bearer in the same device-only Keychain item. On launch, foreground and [revocation notification](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidprovider/credentialrevokednotification), the app checks the current credential state. A confirmed revocation or missing credential clears that login and its offline access immediately. The server logout is best effort. A lookup error or a late answer after a session change cannot retire another login.
+
+When requesting account deletion, the Apple code is held in memory between verification and explicit confirmation. Reset discards it. Status, restoration and lost-response recovery omit it. The server requests revocation after the recovery period if it has usable material. The receipt links to [Apple Account settings](https://support.apple.com/102571) for the manual fallback.
+
 ## Isolated API acceptance
 
 The [local runner](../../scripts/check-local-api.sh) is invoked by the Go server’s opt-in `TestPrivateBetaIOSRoundTrip`. It requires a dedicated simulator UUID supplied in `IOS_DEVICE`, a loopback test database, two disposable versioned object buckets and the adjacent Go and iOS checkouts. Set `IOS_DERIVED_DATA` to a dedicated build directory if needed. From `Chorai_Go/chorai-go` with the fixtures configured, run `go test -race -count=1 -tags=chorai_ios -timeout=30m -v ./cmd/server -run '^TestPrivateBetaIOSRoundTrip$'`. Verify that this test ran and the runner counted all six CoreFlow and two hosted tests.

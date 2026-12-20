@@ -5,14 +5,14 @@ enum DeletionCredential {
     case email(String, String)
     case phone(String, String)
     case google(String)
-    case apple(String)
+    case apple(String, authorizationCode: String? = nil)
 
     var fields: [String: String] {
         switch self {
         case let .email(email, password): ["email": email, "password": password]
         case let .phone(phone, password): ["credential_type": "phone", "phone": phone, "password": password]
         case let .google(token): ["id_token": token]
-        case let .apple(token): ["identity_token": token]
+        case let .apple(token, _): ["identity_token": token]
         }
     }
 }
@@ -36,7 +36,7 @@ struct AccountDeletionStatus: Decodable {
 enum AccountDeletionRequest {
     case verify(DeletionCredential)
     case status(proof: String)
-    case apply(proof: String, requestID: UUID, session: String)
+    case apply(proof: String, requestID: UUID, session: String, appleAuthorizationCode: String? = nil)
     case restore(proof: String, requestID: UUID)
 }
 
@@ -64,6 +64,7 @@ final class AccountDeletionFlow: ObservableObject {
     private let network: NetworkManager
     private let generation: UInt64
     private var verified: AccountDeletionStatus?
+    private var appleAuthorizationCode: String?
 
     init(intent: Intent, network: NetworkManager = .shared) {
         self.intent = intent
@@ -102,6 +103,7 @@ final class AccountDeletionFlow: ObservableObject {
                     error = "Sign in again before requesting account deletion."
                     return
                 }
+                if case let .apple(_, code) = credential { appleAuthorizationCode = code }
                 verified = result
                 step = .review
             case .active:
@@ -121,6 +123,7 @@ final class AccountDeletionFlow: ObservableObject {
     }
 
     func reset() {
+        appleAuthorizationCode = nil
         verified = nil
         step = .verify
         error = nil
@@ -130,10 +133,12 @@ final class AccountDeletionFlow: ObservableObject {
         guard isCurrent, !isBusy, let verified, let proof = verified.proof else { return }
         isBusy = true
         self.verified = nil
+        let code = appleAuthorizationCode
+        appleAuthorizationCode = nil
         defer { isBusy = false }
         switch (intent, step) {
         case (.request, .review):
-            await apply(verified, proof: proof)
+            await apply(verified, proof: proof, appleAuthorizationCode: code)
         case let (.status, .pending(deadline)):
             guard let id = verified.requestID else { return }
             await restore(verified.accountID, id: id, proof: proof, deadline: deadline)
@@ -169,7 +174,7 @@ final class AccountDeletionFlow: ObservableObject {
         error = "Couldn’t confirm restoration. Verify again to check the current status."
     }
 
-    private func apply(_ verified: AccountDeletionStatus, proof: String) async {
+    private func apply(_ verified: AccountDeletionStatus, proof: String, appleAuthorizationCode: String?) async {
         guard auth.currentUser?.id == verified.accountID,
               let session = auth.beginAccountDeletion() else { return }
         let defaults = UserDefaults.standard
@@ -180,7 +185,9 @@ final class AccountDeletionFlow: ObservableObject {
         let status: AccountDeletionStatus?
         var rejected = false
         do {
-            let receipt = try await network.accountDeletion(.apply(proof: proof, requestID: id, session: session))
+            let receipt = try await network.accountDeletion(.apply(
+                proof: proof, requestID: id, session: session, appleAuthorizationCode: appleAuthorizationCode
+            ))
             guard receipt.accountID == verified.accountID, receipt.requestID == id,
                   receipt.state != .active else { throw NetworkError.decodingError }
             status = receipt

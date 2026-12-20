@@ -411,6 +411,7 @@ struct SignInView: View {
                         identityToken: identityToken,
                         authorizationCode: authorizationCode,
                         userInfo: userInfo,
+                        appleUserID: credential.user,
                         accessCode: pair.code,
                         idempotencyKey: pair.key
                     )

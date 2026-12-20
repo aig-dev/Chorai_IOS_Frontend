@@ -541,6 +541,7 @@ struct SignUpView: View {
                         identityToken: identityTokenString,
                         authorizationCode: authorizationCodeString,
                         userInfo: appleUserInfo,
+                        appleUserID: credential.user,
                         accessCode: pair.code,
                         idempotencyKey: pair.key
                     )

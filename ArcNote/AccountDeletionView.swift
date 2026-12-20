@@ -40,6 +40,7 @@ struct AccountDeletionView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         Text("We’ll sign you out on all devices and turn off AI processing. Your account will be inactive. Your data will be kept during the 30-day recovery period.")
                         Text("To restore your account, choose Check deletion status on the sign-in screen before the deadline. After that, recovery won’t be available.")
+                        AppleDeletionGuidance()
                         Text("If we can’t confirm the request, we’ll sign you out on this device while you check its status.")
                             .font(.footnote).foregroundStyle(ChoraiTheme.secondaryInk)
                     }
@@ -213,7 +214,8 @@ struct AccountDeletionView: View {
                     providerError = "Couldn’t verify with Apple. Try again."
                     return
                 }
-                verify(.apple(token))
+                let code = apple.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
+                verify(.apple(token, authorizationCode: code))
             }
         }
         let controller = ASAuthorizationController(authorizationRequests: [ASAuthorizationAppleIDProvider().createRequest()])
@@ -237,6 +239,14 @@ private struct DeletionDeadline: View {
                 .multilineTextAlignment(.center)
                 .accessibilityIdentifier("deletion.deadline")
         }
+    }
+}
+
+private struct AppleDeletionGuidance: View {
+    var body: some View {
+        Text("If you used Sign in with Apple, we’ll request revocation after the recovery period when we have a valid token. If Chorai is still listed then, [revoke access in your Apple Account](https://support.apple.com/102571).")
+            .font(.footnote)
+            .foregroundStyle(ChoraiTheme.secondaryInk)
     }
 }
 
@@ -266,6 +276,7 @@ struct AccountDeletionReceiptView: View {
                 Text("From the sign-in screen, choose Check deletion status and verify your identity.")
                     .font(.subheadline).foregroundStyle(ChoraiTheme.secondaryInk)
                     .multilineTextAlignment(.center)
+                if notice != .unconfirmed { AppleDeletionGuidance() }
                 Button("Check deletion status") { checking = true }
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("deletion.check")

@@ -7,6 +7,7 @@ struct AppleLoginRequest {
     let identityToken: String
     let authorizationCode: String
     let userInfo: AppleUserInfo
+    let appleUserID: String
     let accessCode: String?
     let idempotencyKey: String?
 
@@ -14,12 +15,14 @@ struct AppleLoginRequest {
         identityToken: String,
         authorizationCode: String,
         userInfo: AppleUserInfo,
+        appleUserID: String,
         accessCode: String? = nil,
         idempotencyKey: String? = nil
     ) {
         self.identityToken = identityToken
         self.authorizationCode = authorizationCode
         self.userInfo = userInfo
+        self.appleUserID = appleUserID
         self.accessCode = accessCode
         self.idempotencyKey = idempotencyKey
     }
