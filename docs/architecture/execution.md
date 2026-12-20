@@ -1,5 +1,9 @@
 # iOS execution boundaries
 
+## Local background images
+
+Reading and staging a background use the same asynchronous reader. The main actor coordinates the UI. The note store actor checks the command identity and reads the file. Tests can still delay either read to reproduce replacement and cancellation races.
+
 ## Protocol 3 and existing Web notes
 
 The protocol 3 client admits inline tables, mind maps and canvas blocks when an adjacent paragraph changes. It preserves the opaque graph and scene strings, keeps downloaded media bound to the note and leaves external tool references or unknown formats on the device. The editor and server validate document grammar. The server also checks current ownership and the version read by the client. The older text-only protocol still holds these drafts. A later protocol 3 manifest lets the coordinator retry an eligible draft previously blocked as unsupported.

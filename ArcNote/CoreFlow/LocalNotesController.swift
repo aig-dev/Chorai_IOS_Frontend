@@ -459,11 +459,14 @@ final class LocalCoreCardEditingService: CoreCardEditingServing, ObservableObjec
         }
     }
 
+    private static func loadBackgroundImage(_ store: NoteLocalStore, _ command: NoteBackgroundCommand) async throws -> CardEditingImage? {
+        try await store.backgroundImage(command)
+    }
+
     @discardableResult
     func readBackground(admission captured: NoteBackgroundAdmission? = nil,
-                        readImage: @MainActor (NoteLocalStore, NoteBackgroundCommand) async throws -> CardEditingImage? = { store, command in
-                            try await store.backgroundImage(command)
-                        },
+                        readImage: @MainActor (NoteLocalStore, NoteBackgroundCommand) async throws -> CardEditingImage? =
+                            LocalCoreCardEditingService.loadBackgroundImage,
                         restore: (Result<CardEditingBackgroundIntent, Error>) -> Void = { _ in }) async throws -> CardEditingBackgroundIntent {
         let admission = captured ?? backgroundAdmission()
         backgroundReadVersion &+= 1
@@ -557,9 +560,9 @@ final class LocalCoreCardEditingService: CoreCardEditingServing, ObservableObjec
     }
 
     func stageBackground(_ image: CardEditingImage?,
-                         readImage: @MainActor (NoteLocalStore, NoteBackgroundCommand) async throws -> CardEditingImage? = { store, command in
-                             try await store.backgroundImage(command)
-                         }) async throws -> CardEditingBackgroundIntent {
+                         readImage: @MainActor (NoteLocalStore, NoteBackgroundCommand) async throws -> CardEditingImage? =
+                            LocalCoreCardEditingService.loadBackgroundImage)
+        async throws -> CardEditingBackgroundIntent {
         guard let choice, !backgroundUnreadable else { throw NoteBackgroundError.changed }
         self.choice = nil
         backgroundReadVersion &+= 1

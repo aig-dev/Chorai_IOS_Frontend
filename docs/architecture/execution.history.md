@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-12-20 — Background reader
+
+Moved the repeated default closure into a shared method to keep the actor boundary explicit in Release builds. A clean unsigned arm64 build and the complete Swift 6 simulator gate passed.
+
 ## 2026-12-20 — Synchronizing edited Web notes
 
 An actual hosted edit saved to the device but stayed unsynchronized because the protocol 3 filter recognized only ordinary text and image blocks. Reproduced with a protocol upgrade and verified the repair across Go, a private object store, the simulator and Web. Kept unsupported tool data on device. The phone still previews mind maps and canvases without modifying either.
