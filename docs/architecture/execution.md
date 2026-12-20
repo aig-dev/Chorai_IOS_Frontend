@@ -1,5 +1,19 @@
 # iOS execution boundaries
 
+## Optional device notifications
+
+Settings shows one Push notifications switch. [DeviceAlerts](../../Packages/CoreFlow/Sources/CoreFlow/DeviceAlerts.swift) asks for system permission only after opt-in, then requests a fresh token from iOS. It keeps the environment and account preference and the server registration ID. Tokens are never written to defaults or shown in the UI. Token updates run serially with the verified session. A permission change or explicit opt-out stops local registration. If disconnecting fails, a new verified activation retries the saved receipt. Signing out clears the preference and attempts to unregister with the previous session. Go also rejects delivery to a revoked, expired or replaced session.
+
+[The app delegate](../../ArcNote/DeviceNotifications.swift) opens the inbox for the currently authorized user. It ignores destinations supplied by a payload. The inbox remains available when alerts are disabled. The regular and Production debug builds use APNs development signing. Release uses production signing. Use matching signed entitlements, gateway and topic for physical device tests. Never register a development token with a production gateway during testing.
+
+For the isolated simulator journey set `TEST_RUNNER_CHORAI_UI_TEST_SIMCTL_PUSH=1` on the ArcNoteUITests scheme and run `testDeviceAlertsSimulatorDeliveryAndTap`. Once the test waits for `alerts.fixture.received`, pipe the following JSON to `xcrun simctl push "$IOS_DEVICE" com.michen.arcnote -` on the dedicated simulator.
+
+```json
+{"aps":{"alert":{"title":"Chorai","body":"Chorai simulator reminder"}},"url":"https://ignored.invalid/","target_id":"Ignored destination"}
+```
+
+This exercises the actual system banner and tap with the Debug fixture. The OS gateway, signing profile and a physical device still require deployment checks.
+
 ## Simulator signing and reader selection
 
 The three generic simulator builds run without signing. Installed test hosts use Xcode’s simulator signature so the tests can store their synthetic login in the Keychain across a relaunch. The read-only editor sets a zero-width selection outline explicitly. The editable selection remains four pixels wide.

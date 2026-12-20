@@ -144,6 +144,63 @@ final class NetworkManager: ObservableObject, Sendable {
         }
     }
 
+    /// Capture the verified bearer for this registration. A late cleanup may
+    /// use the old bearer, but cannot issue a registration for the next login.
+    func deviceAlertClient() -> (any DeviceAlertServing)? {
+        guard let token = authToken, !token.isEmpty else { return nil }
+        return AlertClient(baseURL: baseURL, session: session, token: token, isCurrent: captureSessionCheck())
+    }
+
+    private struct AlertClient: DeviceAlertServing {
+        let baseURL: String
+        let session: Session
+        let token: String
+        let isCurrent: @MainActor @Sendable () -> Bool
+
+        func register(deviceToken: String) async throws -> String {
+            guard isCurrent() else { throw NetworkError.unauthorized }
+            var request = try makeRequest(path: APIEnvironment.deviceRegistrationPath, method: "POST")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(["platform": "IOS", "device_token": deviceToken])
+            let response = await session.request(request).redirect(using: Redirector(behavior: .doNotFollow))
+                .serializingData().response
+            struct Receipt: Decodable {
+                let tokenID: String
+                enum CodingKeys: String, CodingKey { case tokenID = "token_id" }
+            }
+            guard response.response?.statusCode == 201,
+                  let data = response.value,
+                  let receipt = try? JSONDecoder().decode(Receipt.self, from: data),
+                  APIEnvironment.deviceRemovalPath(receipt.tokenID) != nil else {
+                throw NetworkError.decodingError
+            }
+            return receipt.tokenID
+        }
+
+        func remove(id: String) async throws {
+            guard let path = APIEnvironment.deviceRemovalPath(id) else { throw NetworkError.invalidURL }
+            let request = try makeRequest(path: path, method: "DELETE")
+            let response = await session.request(request).redirect(using: Redirector(behavior: .doNotFollow))
+                .serializingData().response
+            if response.response?.statusCode == 404 { return }
+            guard response.response?.statusCode == 200,
+                  let data = response.value,
+                  (try? JSONDecoder().decode([String: Bool].self, from: data))?["deleted"] == true else {
+                throw NetworkError.decodingError
+            }
+        }
+
+        private func makeRequest(path: String, method: String) throws -> URLRequest {
+            guard let url = URL(string: baseURL + path) else { throw NetworkError.invalidURL }
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            request.httpMethod = method
+            request.httpShouldHandleCookies = false
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+            return request
+        }
+    }
+
     private func authorizedHeaders(extra customHeaders: HTTPHeaders? = nil) -> HTTPHeaders {
         var requestHeaders: HTTPHeaders = [
             "Content-Type": "application/json",

@@ -22,6 +22,7 @@ private let configurationLogger = Logger(
 
 @main
 struct ArcNoteApp: App {
+    @UIApplicationDelegateAdaptor(DeviceNotifications.self) private var deviceNotifications
     @StateObject private var chatHistoryDependency =
         ChatHistoryVisibilityDependency()
     @StateObject private var mergeTaskRailAnchorStore =
@@ -283,6 +284,8 @@ struct ArcNoteApp: App {
             NavigationStack {
                 InvitationCreditFixtureScreen()
             }
+        } else if DeviceAlertFixture.active {
+            DeviceAlertFixtureScreen(delegate: deviceNotifications)
         } else if isNotificationContractUITestRoute {
             NotificationContractFixtureView()
         } else if isNotificationInboxUITestRoute {
@@ -308,10 +311,10 @@ struct ArcNoteApp: App {
                 RootView(cardId: discoveryPathLiveCardID)
             }
         } else {
-            ContentView()
+            ContentView().modifier(DeviceAlertLifecycle(delegate: deviceNotifications))
         }
         #else
-        ContentView()
+        ContentView().modifier(DeviceAlertLifecycle(delegate: deviceNotifications))
         #endif
         }
         .tint(ChoraiTheme.accent)
@@ -1851,6 +1854,40 @@ private final class ChatVisibilityFixturePersistence:
 private struct ChoraFixtureNotionSleeper: NotionSourceSleeping {
     func sleep(for interval: TimeInterval) async throws {
         try await Task.sleep(nanoseconds: 60_000_000_000)
+    }
+}
+
+private struct DeviceAlertFixtureScreen: View {
+    @ObservedObject var delegate: DeviceNotifications
+    @ObservedObject private var fixture = DeviceAlertFixture.shared
+    @State private var showingInbox = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    DeviceAlertSetting()
+                    Text(fixture.status)
+                        .accessibilityIdentifier("alerts.fixture." + fixture.status)
+                    if fixture.received {
+                        Text("Received locally").accessibilityIdentifier("alerts.fixture.received")
+                    }
+                    Button("Inbox") { showingInbox = true }.accessibilityIdentifier("alerts.fixture.open-inbox")
+                }
+                .listRowBackground(ChoraiTheme.surface)
+            }
+            .navigationTitle("Settings")
+            .task {
+                await DeviceNotifications.alerts.activate(owner: DeviceAlertFixture.owner, generation: 1, client: fixture)
+            }
+            .onChange(of: delegate.requestedInbox) { owner in
+                if owner == DeviceAlertFixture.owner { showingInbox = true }
+                delegate.requestedInbox = nil
+            }
+            .navigationDestination(isPresented: $showingInbox) {
+                NotificationView(service: NotificationInboxFixtureService(), actorID: "act_fixture", usesFixtureDestinations: true)
+            }
+        }
     }
 }
 

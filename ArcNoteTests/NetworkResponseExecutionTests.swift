@@ -7,6 +7,63 @@ import os
 
 @MainActor
 final class NetworkResponseExecutionTests: XCTestCase {
+    func testDeviceAlertRegistrationSendsOnlyCurrentSessionAndOpaqueReceipt() async throws {
+        let fixture = HTTPFixture()
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        XCTAssertNil(network.deviceAlertClient())
+        network.setAuthToken("synthetic-original")
+        let original = try XCTUnwrap(network.deviceAlertClient())
+        let sending = Task { try await original.register(deviceToken: "002ffe") }
+        let post = try await waitForDeletionRequest(fixture, at: 0)
+        XCTAssertEqual(post.httpMethod, "POST")
+        XCTAssertEqual(post.url?.path, "/api/agent/devices/register")
+        XCTAssertNil(post.url?.query)
+        XCTAssertEqual(post.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic-original")
+        XCTAssertFalse(post.httpShouldHandleCookies)
+        let body = try JSONSerialization.jsonObject(with: requestBody(post)) as? [String: String]
+        XCTAssertEqual(body, ["platform":"IOS", "device_token":"002ffe"])
+        let id = "dtk_" + UUID().uuidString.lowercased()
+        fixture.respond("{\"token_id\":\"\(id)\"}", status: 201)
+        let receipt = try await sending.value
+        XCTAssertEqual(receipt, id)
+
+        network.setAuthToken("synthetic-other")
+        do {
+            _ = try await original.register(deviceToken: "002fff")
+            XCTFail("Stale client reused the replacement login")
+        } catch {}
+        XCTAssertEqual(fixture.count, 1)
+        let remove = Task { try await original.remove(id: receipt) }
+        let request = try await waitForDeletionRequest(fixture, at: 1)
+        XCTAssertEqual(request.httpMethod, "DELETE")
+        XCTAssertEqual(request.url?.path, "/api/agent/devices/" + id)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic-original")
+        XCTAssertNil(request.url?.query)
+        fixture.respond("{}", status: 404, at: 1)
+        try await remove.value
+    }
+
+    func testDeviceAlertFailureAndMalformedReceiptCannotChangeRequestPath() async throws {
+        let fixture = HTTPFixture()
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        network.setAuthToken("synthetic")
+        let client = try XCTUnwrap(network.deviceAlertClient())
+        for (index, status) in [401, 201, 500].enumerated() {
+            let sending = Task { try await client.register(deviceToken: "ff00") }
+            _ = try await waitForDeletionRequest(fixture, at: index)
+            fixture.respond(#"{"token_id":"../register"}"#, status: status, at: index)
+            do {
+                _ = try await sending.value
+                XCTFail("Invalid response accepted")
+            } catch {}
+        }
+        do {
+            try await client.remove(id: "../register")
+            XCTFail("Invalid receipt used in path")
+        } catch {}
+        XCTAssertEqual(fixture.count, 3)
+    }
+
     private func waitForDeletionRequest(_ fixture: HTTPFixture, at index: Int) async throws -> URLRequest {
         for _ in 0..<200 {
             if fixture.count > index { return fixture.request(at: index) }

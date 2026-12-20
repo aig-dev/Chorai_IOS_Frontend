@@ -59,6 +59,8 @@ struct SettingsView: View {
                 SettingsRow(imageName: "account", title: "Account & Privacy", accessibilityIdentifier: "settings.account-privacy") {
                     navigateToAccountDetails = true
                 }
+                DeviceAlertSetting()
+                    .disabled(!authManager.canEnterProduct)
                 SettingsRow(imageName: "bot", title: "AI processing", accessibilityIdentifier: "settings.ai-processing") {
                     navigateToAIProcessing = true
                 }

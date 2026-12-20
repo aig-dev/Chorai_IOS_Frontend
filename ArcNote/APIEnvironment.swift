@@ -19,6 +19,14 @@ enum APIEnvironment: String, CaseIterable {
     static let aiConsentPath = "/api/v1/ai-consent"
     static func clearChatPath(_ id: String) -> String { "/api/chats/conversations/\(id)/clear" }
 
+    static let deviceRegistrationPath = "/api/agent/devices/register"
+    static func deviceRemovalPath(_ id: String) -> String? {
+        guard id.hasPrefix("dtk_"), id.count == 40, UUID(uuidString: String(id.dropFirst(4))) != nil else {
+            return nil
+        }
+        return "/api/agent/devices/" + id
+    }
+
     static let accountDeletionPath = "/api/auth/account-deletion"
 
     enum AccessRoute {

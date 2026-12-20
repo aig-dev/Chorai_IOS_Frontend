@@ -5839,6 +5839,67 @@ final class ArcNoteUITests: XCTestCase {
         XCTAssertFalse(file.value as? String == "future_item_state")
     }
 
+    func testDeviceAlertsOptInAndOptOutPreserveInboxAccess() {
+        app.launchArguments.append("--ui-test-device-alerts")
+        app.launch()
+        let toggle = app.switches["settings.device-alerts"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        waitFor("alerts.fixture.registered")
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "device-alerts-registered"
+        capture.lifetime = .keepAlways
+        add(capture)
+        XCTAssertEqual(toggle.value as? String, "1")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        waitFor("alerts.fixture.removed")
+        XCTAssertEqual(toggle.value as? String, "0")
+        tap("alerts.fixture.open-inbox")
+        waitFor("notification.row.ntf_follow")
+    }
+
+    func testDeviceAlertsDeniedKeepsInAppInboxAvailable() {
+        app.launchArguments.append("--ui-test-device-alerts")
+        app.launchEnvironment["CHORAI_DEVICE_ALERT_TEST"] = "denied"
+        app.launch()
+        let toggle = app.switches["settings.device-alerts"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        waitFor("settings.device-alerts.system")
+        XCTAssertFalse(app.staticTexts["alerts.fixture.registered"].exists)
+        tap("alerts.fixture.open-inbox")
+        waitFor("notification.row.ntf_follow")
+    }
+
+    func testDeviceAlertsSimulatorDeliveryAndTap() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["CHORAI_UI_TEST_SIMCTL_PUSH"] == "1",
+                          "Requires a dedicated simulator and a companion simctl push")
+        app.launchArguments.append("--ui-test-device-alerts")
+        app.launchEnvironment["CHORAI_DEVICE_ALERT_TEST"] = "simctl"
+        app.launch()
+        let toggle = app.switches["settings.device-alerts"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.865, dy: 0.5)).tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let grant = NSPredicate(format: "label IN %@", ["Allow", "允许", "允許"])
+        let allow = springboard.buttons.matching(grant).firstMatch
+        if allow.waitForExistence(timeout: 4) { allow.tap() }
+        else if app.alerts.buttons.matching(grant).firstMatch.exists {
+            app.alerts.buttons.matching(grant).firstMatch.tap()
+        }
+        captureVisual("device-alerts-local-permission")
+        waitFor("alerts.fixture.registered")
+        waitFor("alerts.fixture.received", timeout: 25)
+        let notice = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Chorai simulator reminder")).firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 4))
+        notice.tap()
+        waitFor("notification.row.ntf_follow")
+        XCTAssertFalse(app.staticTexts["Ignored destination"].exists)
+        captureVisual("device-alerts-inbox")
+    }
+
     func testNotificationInboxUIContract() throws {
         app.launchArguments.append("--ui-test-notification-inbox")
         app.launchEnvironment["CHORAI_NOTIFICATION_FIXTURE_MODE"] = "loaded"

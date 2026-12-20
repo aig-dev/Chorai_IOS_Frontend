@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-12-20 — Optional device notifications
+
+Added the optional switch, permission and token callbacks, scoped register and remove requests, and an inbox destination. Seven state tests, two HTTP contract tests and four UI journeys covered opt-in, denied permission, rotation, identity change, late replies, failed revocation, retry and inbox access. A dedicated simulator also passed the system permission, banner and tap exercise, including after the user had previously granted permission. The production gateway was not contacted.
+
 ## 2026-12-20 — Simulator signing and reader selection
 
 The unsigned simulator host lost the Keychain session after a rejected deletion. The same test passed with the simulator signature, including the unknown-outcome branch. A WebKit probe also reproduced a three-pixel computed outline on a read-only selection. The original zero- and four-pixel assertions both pass now. Verified the 24 gate runner checks and the complete Swift 6 gate on iPhone 17, iOS 27.2.
