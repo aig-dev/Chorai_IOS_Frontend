@@ -26,29 +26,42 @@ if [[ "$part" == notes ]]; then
   }
   exit 0
 fi
-[[ "$part" == accounts ]] || exit 2
 export TEST_RUNNER_CHORAI_API_BASE_URL="$origin"
-export TEST_RUNNER_CHORAI_UI_TEST_DELETION_FIXTURE="$dir/deletion.json"
-export TEST_RUNNER_CHORAI_UI_TEST_SIGNUP_FIXTURE="$dir/signup.json"
+case "$part" in
+  accounts)
+    export TEST_RUNNER_CHORAI_UI_TEST_DELETION_FIXTURE="$dir/deletion.json"
+    export TEST_RUNNER_CHORAI_UI_TEST_SIGNUP_FIXTURE="$dir/signup.json"
+    suite=IsolatedAccountDeletionTests
+    expected=2
+    ;;
+  editor)
+    export TEST_RUNNER_CHORAI_UI_TEST_EDITOR_FIXTURE="$dir/editor.json"
+    suite=IsolatedEditorHandoffTests
+    expected=1
+    ;;
+  *) exit 2 ;;
+esac
+bundle="$dir/$part.xcresult"
 result=0
 xcodebuild -quiet test -project ArcNote.xcodeproj -scheme ArcNoteTests \
   -parallel-testing-enabled NO -destination "platform=iOS Simulator,id=$IOS_DEVICE" \
   -derivedDataPath "$build/app" -clonedSourcePackagesDirPath "$build/packages" \
   -disableAutomaticPackageResolution -skipPackageUpdates -jobs 4 \
-  -only-testing:ArcNoteTests/IsolatedAccountDeletionTests \
-  -resultBundlePath "$dir/Account.xcresult" >"$dir/app.log" 2>&1 || result=$?
-if [[ ! -d "$dir/Account.xcresult" ]]; then
-  echo "Native account host did not start" >&2
+  -only-testing:ArcNoteTests/"$suite" \
+  -resultBundlePath "$bundle" >"$dir/$part.log" 2>&1 || result=$?
+if [[ ! -d "$bundle" ]]; then
+  echo "Native $part host did not start" >&2
+  grep -E -o '[A-Za-z0-9_]+[.]swift:[0-9]+:[0-9]+: error:' "$dir/$part.log" | head -10 || true
   exit 1
 fi
-xcrun xcresulttool get test-results summary --path "$dir/Account.xcresult" | python3 -c '
+xcrun xcresulttool get test-results summary --path "$bundle" | python3 -c '
 import json, sys
 data = json.load(sys.stdin)
-print("Native account tests", data["result"], data["passedTests"], "passed,", data["skippedTests"], "skipped")
+print("Native", sys.argv[1], "tests", data["result"], data["passedTests"], "passed,", data["skippedTests"], "skipped")
 for failure in data.get("testFailures", []):
     text = failure["failureText"]
-    tags = ("decodingError", "unauthorized", "forbidden", "XCTAssert", "XCTUnwrap", "lacks private beta access", "serverError", "api(statusCode")
+    tags = ("handoff downloaded", "handoff ready", "handoff preview", "handoff inserted", "handoff synchronized", "decodingError", "unauthorized", "forbidden", "XCTAssert", "XCTUnwrap", "lacks private beta access", "serverError", "api(statusCode")
     print(failure["testName"], next((tag for tag in tags if tag in text), "check isolated fixture"))
-if data["result"] != "Passed" or data["passedTests"] != 2 or data["skippedTests"]:
-    sys.exit(1)'
+if data["result"] != "Passed" or data["passedTests"] != int(sys.argv[2]) or data["skippedTests"]:
+    sys.exit(1)' "$part" "$expected"
 exit "$result"

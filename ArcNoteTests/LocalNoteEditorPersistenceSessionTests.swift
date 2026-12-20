@@ -7,6 +7,121 @@ import WebKit
 @testable import ArcNote
 
 @MainActor
+private func editorWebView(in view: UIView) -> WKWebView? {
+    if let result = view as? WKWebView { return result }
+    for child in view.subviews {
+        if let result = editorWebView(in: child) { return result }
+    }
+    return nil
+}
+
+@MainActor
+final class IsolatedEditorHandoffTests: XCTestCase {
+    private func observe(_ step: String, until ready: () async throws -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while ContinuousClock.now < deadline {
+            if try await ready() { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTFail(step)
+        throw CancellationError()
+    }
+
+    func testEditWebNoteThroughBundledEditorAndSynchronize() async throws {
+        struct Fixture: Decodable {
+            let origin, account_id, phone, password, asset_id: String
+        }
+        guard let path = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_EDITOR_FIXTURE"] else {
+            throw XCTSkip("Requires a private Web note on the disposable loopback server")
+        }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        guard let url = APIEnvironment.normalizedBaseURL(from: fixture.origin),
+              url.host == "127.0.0.1", url.port != nil, fixture.account_id == "act_editor_owner",
+              APIConfiguration.baseURL == fixture.origin else { return XCTFail("Expected isolated origin") }
+        let auth = AuthManager.shared
+        auth.invalidateLocalSession()
+        defer { auth.invalidateLocalSession() }
+        _ = try await NetworkManager.firstValue(auth.login(identifier: fixture.phone, password: fixture.password))
+        guard auth.canEnterProduct, let scope = auth.currentNoteScope, scope.actorID == fixture.account_id else {
+            return XCTFail("Expected synthetic editor owner")
+        }
+
+        let id = UUID().uuidString
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        let library = NoteLibraryStore(rootURL: root, service: { NetworkNoteSyncService(scope: $0) })
+        addTeardownBlock { @MainActor in
+            await library.configure(scope: nil, cloudEnabled: false)
+            try FileManager.default.removeItem(at: root)
+        }
+        await library.configure(scope: scope, cloudEnabled: true)
+        let service = LocalCoreCardEditingService(identifier: fixture.asset_id, creationID: id, scope: scope, library: library)
+        let note = try await service.openExisting()
+        let urls = try await service.imageDisplayURLs()
+        XCTAssertEqual(urls.count, 1, "handoff downloaded")
+        let draft = CardEditingDraft(title: note.body.title, content: note.body.content, contentJSON: note.body.contentJSON,
+            editorAtmosphere: note.editorAtmosphere, tags: note.body.tags, isPublic: note.isPublic)
+        let store = CardEditingStore(cardID: fixture.asset_id, draft: draft,
+            bodyRevision: Int(note.bodyRevision), backgroundMediaRef: note.backgroundMediaRef,
+            links: [], service: service, preservesLocalDrafts: true)
+        let model = BlockNoteCardEditorModel(
+            document: .existingCard(contentJSON: draft.contentJSON, fallbackMarkdown: draft.content,
+                displayURLsByMediaReference: urls),
+            initialRevision: Int(note.bodyRevision),
+            localImageSource: BlockNoteLocalImageSource(scheme: NoteAttachmentFiles.previewScheme) { url in
+                try await service.imagePreview(url)
+            },
+            onDocumentChanged: { change in
+                _ = store.applyBodyRevision(content: change.fallbackMarkdown, contentJSON: change.contentJSON,
+                    revision: change.revision)
+            })
+        let host = UIHostingController(rootView: BlockNoteCardEditor(model: model))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+        try await observe("handoff ready") { model.availability == .ready }
+        let web = try XCTUnwrap(editorWebView(in: host.view))
+        try await observe("handoff preview") {
+            try await web.evaluateJavaScript("""
+                document.querySelector('[data-ios-readonly-block="canvas"] img')?.naturalWidth === 16 &&
+                !!document.querySelector('[data-ios-readonly-block="mindmap"] svg') &&
+                document.querySelector('table')?.textContent.includes('音乐') === true
+                """) as? Bool == true
+        }
+        let before = model.revision
+        let result = try await web.callAsyncJavaScript("""
+            const editor = document.querySelector('.bn-editor[contenteditable=true]');
+            editor.focus();
+            const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = walker.nextNode())) {
+              if (node.textContent === 'Window') {
+                window.getSelection().collapse(node, node.length);
+                return document.execCommand('insertText', false, ' from iPhone');
+              }
+            }
+            return false;
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(result as? Bool, true)
+        try await observe("handoff inserted") {
+            model.revision > before && model.revision == store.bodyRevision && store.draft.content.contains("Window from iPhone")
+        }
+        let snapshot = try await model.requestSnapshot()
+        XCTAssertTrue(snapshot.contentJSON == store.draft.contentJSON)
+        let saved = await store.save()
+        XCTAssertTrue(saved)
+        await library.synchronize(forceRetry: true)
+        try await observe("handoff synchronized") {
+            let reopened = try await library.open(identifier: fixture.asset_id, scope: scope)
+            return reopened.isSynchronized && reopened.body.content.contains("Window from iPhone")
+        }
+        _ = try await NetworkManager.firstValue(auth.logoutCurrentSession())
+    }
+}
+
+@MainActor
 final class LocalNoteEditorPersistenceSessionTests: XCTestCase {
     private let alice = NoteStoreScope(actorID: "alice", environmentID: "local")
     private let bob = NoteStoreScope(actorID: "bob", environmentID: "local")
@@ -49,14 +164,7 @@ final class LocalNoteEditorPersistenceSessionTests: XCTestCase {
             _ = try XCTUnwrap(predicate() ? true : nil, description)
         }
         try await observe("Generated editor ready") { model.availability == .ready }
-        func webView(in view: UIView) -> WKWebView? {
-            if let result = view as? WKWebView { return result }
-            for child in view.subviews {
-                if let result = webView(in: child) { return result }
-            }
-            return nil
-        }
-        let web = try XCTUnwrap(webView(in: host.view))
+        let web = try XCTUnwrap(editorWebView(in: host.view))
         // Move only the DOM caret. The native model must learn both positions through the bridge.
         func selectText(_ text: String) async throws {
             let script = """

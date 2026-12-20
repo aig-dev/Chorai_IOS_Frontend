@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-12-20 — Synchronizing edited Web notes
+
+An actual hosted edit saved to the device but stayed unsynchronized because the protocol 3 filter recognized only ordinary text and image blocks. Reproduced with a protocol upgrade and verified the repair across Go, a private object store, the simulator and Web. Kept unsupported tool data on device. The phone still previews mind maps and canvases without modifying either.
+
 ## 2026-12-20 — Sign in with Apple and account recovery
 
 Five local network and session tests cover wire fields, reauthentication, restoration, lost responses and an account switch while checking an Apple credential. The Go fixture covers registration, device receipts and account recovery without live Apple or push services. Swift 6 and the 14 simulator UI cases passed. Apple-issued credentials and signed device behavior remain release checks.

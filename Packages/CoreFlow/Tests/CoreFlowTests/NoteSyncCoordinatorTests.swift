@@ -12,6 +12,59 @@ final class NoteSyncCoordinatorTests: XCTestCase {
     private func unwrap<T>(_ value: T?) throws -> T { try XCTUnwrap(value) }
     private func body(_ text: String) -> OfflineNoteBody { OfflineNoteBody(content: text, tags: ["local"]) }
 
+    func testProtocolThreeResumesAWebToolBodyWithoutUploadingItsCanvasAgain() async throws {
+        let scene = #"{"version":1,"strokes":[],"objects":[{"id":"photo","type":"image","x":0.5,"y":0.5,"mediaRef":"med_0123456789abcdef"}]}"#
+        let graph = #"{"nodes":[{"id":"one","type":"mindmap","position":{"x":0,"y":0},"data":{"label":"Idea"}}],"edges":[],"viewport":{"x":0,"y":0,"zoom":1}}"#
+        let blocks: [[String: Any]] = [
+            ["id":"lead", "type":"paragraph", "content":[["type":"text","text":"edited","styles":[:]]]],
+            ["id":"sheet", "type":"table", "props":["textColor":"default"], "children":[],
+             "content":["type":"tableContent","columnWidths":[120],"rows":[["cells":[["type":"tableCell","content":[],"props":["colspan":1,"rowspan":1]]]]]]],
+            ["id":"tree", "type":"mindmap", "props":["graphData":graph, "graphId":""], "children":[]],
+            ["id":"page", "type":"canvas", "props":["sceneData":scene, "snapshotUrl":""], "children":[]]
+        ]
+        let raw = String(decoding: try JSONSerialization.data(withJSONObject: blocks), as: UTF8.self)
+        let store = try await open()
+        let note = try await store.create(body: .init(content: "edited", contentJSON: raw))
+        let service = NoteSyncTestTransport(scope: scope)
+        let sync = try NoteSyncCoordinator(store: store, service: service)
+        await service.overrideManifest(.init(protocolVersion: 2, complete: true, notes: []))
+        await sync.resume()
+        await sync.synchronize(forceRetry: true)
+        let blocked = try await store.note(localID: note.localID)
+        XCTAssertEqual(blocked?.syncIssue, "unsupported_document")
+        await service.overrideManifest(.init(protocolVersion: 3, complete: true, notes: []))
+        await sync.synchronize(forceRetry: true)
+        let saved = try await store.note(localID: note.localID)
+        XCTAssertTrue(saved?.isSynchronized == true)
+        XCTAssertEqual(saved?.body.contentJSON, raw)
+        let uploads = await service.uploadIDs
+        XCTAssertTrue(uploads.isEmpty)
+        let operations = await service.operations
+        XCTAssertEqual(operations.count, 1)
+        let operation = try XCTUnwrap(operations.first)
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: operation.requestBody) as? [String: Any])
+        let json = try XCTUnwrap(payload["content_json"] as? String)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual(doc["blocks"] as? NSArray, blocks as NSArray)
+        await sync.suspend()
+        try await store.close()
+    }
+
+    func testProtocolThreeLeavesUnrecognizedAndLocalOnlyToolsOnDevice() throws {
+        for block in [
+            #"{"type":"table","props":{},"content":{"type":"tableContent","rows":[],"columnWidths":[]}}"#,
+            #"{"type":"mindmap","props":{"graphData":"{}","graphId":"external"}}"#,
+            #"{"type":"canvas","props":{"sceneData":"{\"version\":2,\"strokes\":[]}"}}"#,
+            #"{"type":"canvas","props":{"sceneData":"{\"version\":1,\"strokes\":[],\"objects\":[{\"type\":\"image\",\"mediaRef\":\"local-note-attachment:abc\"}]}"}}"#,
+            #"{"type":"canvas","props":{"sceneData":"{\"version\":1,\"strokes\":[]}","snapshotUrl":"file:///tmp/local"}}"#
+        ] {
+            let body = OfflineNoteBody(content: "retained", contentJSON: "[" + block + "]")
+            XCTAssertThrowsError(try NoteSyncPayload.requireSupportedDocument(body, includeImages: true)) {
+                XCTAssertEqual($0 as? NoteSyncFailure, .unsupportedDocument)
+            }
+        }
+    }
+
     func testCanvasAlbumReferenceSurvivesAnAdjacentEditAndStaysScoped() throws {
         let ref = "med_0123456789abcdef"
         let scene = #"{"version":1,"strokes":[],"objects":[{"id":"c","type":"image","x":0.3,"y":0.5,"mediaRef":"med_0123456789abcdef"},{"id":"p","type":"image","x":0.6,"y":0.1,"blockId":"photo"}]}"#

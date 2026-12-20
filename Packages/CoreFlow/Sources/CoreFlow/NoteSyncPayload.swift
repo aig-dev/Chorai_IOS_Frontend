@@ -12,12 +12,77 @@ public enum NoteSyncPayload {
         if includeImages { supported.insert("image") }
         func check(_ blocks: [[String: Any]]) throws {
             for block in blocks {
-                guard let type = block["type"] as? String, supported.contains(type) else { throw NoteSyncFailure.unsupportedDocument }
+                guard let type = block["type"] as? String,
+                      supported.contains(type) || (includeImages && supportsTool(type, block: block))
+                else { throw NoteSyncFailure.unsupportedDocument }
                 if let children = block["children"] as? [[String: Any]] { try check(children) }
             }
         }
         guard let blocks = try documentObject(body)["blocks"] as? [[String: Any]] else { throw NoteSyncFailure.unsupportedDocument }
         try check(blocks)
+    }
+
+    // Only protocol 3 can carry the current tool blocks. This checks the
+    // supported representation and on-device references without re-encoding
+    // opaque strings. The server still validates the full grammar and ownership.
+    private static func supportsTool(_ type: String, block: [String: Any]) -> Bool {
+        guard Set(block.keys).isSubset(of: ["id", "type", "props", "content", "children"]),
+              block["children"] == nil || (block["children"] as? [Any])?.isEmpty == true,
+              let props = (block["props"] ?? [:]) as? [String: String] else { return false }
+        if type == "table" {
+            guard props.keys.allSatisfy({ $0 == "textColor" }), let table = block["content"] as? [String: Any],
+                  table["type"] as? String == "tableContent",
+                  Set(table.keys).isSubset(of: ["type", "columnWidths", "rows", "headerCols", "headerRows"]),
+                  let columns = table["columnWidths"] as? [Any], (1...20).contains(columns.count),
+                  let rows = table["rows"] as? [[String: Any]], (1...200).contains(rows.count) else { return false }
+            return rows.allSatisfy { ($0["cells"] as? [[String: Any]])?.count == columns.count }
+        }
+        guard block["content"] == nil || (block["content"] as? [Any])?.isEmpty == true else { return false }
+        switch type {
+        case "mindmap":
+            guard props.allSatisfy({ ["graphData", "fallbackText", "updatedAt"].contains($0.key) ||
+                      ($0.value.isEmpty && ["graphId", "pendingGraphKey", "snapshotUrl", "versionToken", "legacyAssetId"].contains($0.key)) }),
+                  let raw = props["graphData"], raw.unicodeScalars.count <= 131_072,
+                  let graph = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+                  Set(graph.keys).isSubset(of: ["nodes", "edges", "viewport", "layout"]),
+                  let nodes = graph["nodes"] as? [[String: Any]], (1...200).contains(nodes.count),
+                  graph["edges"] is [[String: Any]], graph["viewport"] is [String: Any] else { return false }
+            return true
+        case "canvas":
+            guard props.allSatisfy({ ["sceneData", "updatedAt"].contains($0.key) ||
+                      ($0.value.isEmpty && ["assetId", "snapshotUrl"].contains($0.key)) }),
+                  let objects = canvasObjects(props["sceneData"]) else { return false }
+            return objects.allSatisfy { object in
+                switch object["type"] as? String {
+                case "card", "text": return true
+                case "image":
+                    if let id = object["blockId"] as? String {
+                        return !id.isEmpty && object["mediaRef"] == nil &&
+                            Set(object.keys).isSubset(of: ["type", "x", "y", "id", "blockId"])
+                    }
+                    return canvasImageRef(object) != nil
+                default: return false
+                }
+            }
+        default: return false
+        }
+    }
+
+    private static func canvasObjects(_ raw: String?) -> [[String: Any]]? {
+        guard let raw, raw.unicodeScalars.count <= 524_288,
+              let scene = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+              scene["version"] as? Int == 1, scene["strokes"] is [Any],
+              Set(scene.keys).isSubset(of: ["version", "strokes", "objects", "connections", "updatedAt", "viewport"]),
+              let objects = (scene["objects"] ?? []) as? [[String: Any]], objects.count <= 128 else { return nil }
+        return objects
+    }
+
+    private static func canvasImageRef(_ object: [String: Any]) -> String? {
+        guard object["type"] as? String == "image",
+              Set(object.keys).isSubset(of: ["type", "x", "y", "id", "mediaRef"]),
+              let ref = object["mediaRef"] as? String,
+              ref.range(of: #"\Amed_[0-9a-f]{16}\z"#, options: .regularExpression) != nil else { return nil }
+        return ref
     }
 
     public static func localMediaRef(uploadID: String) -> String { "local-note-attachment:" + uploadID }
@@ -69,16 +134,8 @@ public enum NoteSyncPayload {
                         refs.insert(ref)
                     }
                 case "canvas":
-                    if let raw = props?["sceneData"] as? String, raw.utf8.count <= 524_288,
-                       let scene = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
-                       scene["version"] as? Int == 1, let objects = scene["objects"] as? [[String: Any]],
-                       objects.count <= 128 {
-                        for object in objects where object["type"] as? String == "image" && object["blockId"] == nil {
-                            if let ref = object["mediaRef"] as? String,
-                               ref.range(of: #"\Amed_[0-9a-f]{16}\z"#, options: .regularExpression) != nil {
-                                refs.insert(ref)
-                            }
-                        }
+                    if let objects = canvasObjects(props?["sceneData"] as? String) {
+                        refs.formUnion(objects.compactMap(canvasImageRef))
                     }
                 default: break
                 }

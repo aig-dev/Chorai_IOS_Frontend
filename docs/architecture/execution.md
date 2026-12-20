@@ -1,5 +1,11 @@
 # iOS execution boundaries
 
+## Protocol 3 and existing Web notes
+
+The protocol 3 client admits inline tables, mind maps and canvas blocks when an adjacent paragraph changes. It preserves the opaque graph and scene strings, keeps downloaded media bound to the note and leaves external tool references or unknown formats on the device. The editor and server validate document grammar. The server also checks current ownership and the version read by the client. The older text-only protocol still holds these drafts. A later protocol 3 manifest lets the coordinator retry an eligible draft previously blocked as unsupported.
+
+Set `CHORAI_EDITOR_HANDOFF=1` on the isolated API command below with the adjacent Web dependencies installed. The additional hosted test verifies actual canvas image decoding, mind map SVG and table content in the bundled WKWebView. It inserts text through the editor and waits for a synchronized local record. Separate Web processes create and reopen that note. The runner requires both receipts.
+
 ## Sign in with Apple and account recovery
 
 Apple sign-in sends the authorization code with the identity token only in the POST body. Credential exchanges omit cookies and unrelated bearer tokens, refuse redirects and disable caching. The Apple user identifier stays with the bearer in the same device-only Keychain item. On launch, foreground and [revocation notification](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidprovider/credentialrevokednotification), the app checks the current credential state. A confirmed revocation or missing credential clears that login and its offline access immediately. The server logout is best effort. A lookup error or a late answer after a session change cannot retire another login.
