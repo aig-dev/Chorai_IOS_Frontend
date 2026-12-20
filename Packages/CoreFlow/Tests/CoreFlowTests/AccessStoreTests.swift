@@ -7,14 +7,33 @@ final class AccessStoreTests: XCTestCase {
     func testCaptureAcceptsOnlyCanonicalJoinURL() {
         let service = AccessServiceStub()
         let codes = CodeMemoryStore()
-        let store = AccessStore(service: service, codes: codes, hosts: ["chorai.com"])
+        let store = AccessStore(service: service, codes: codes, hosts: ["chorai.app"])
 
-        XCTAssertTrue(store.capture(URL(string: "https://chorai.com/join#code=CRAI-AAAA-BBBB")!))
+        XCTAssertTrue(store.capture(URL(string: "https://chorai.app/join#code=CRAI-AAAA-BBBB")!))
         XCTAssertEqual(codes.load(), "CRAI-AAAA-BBBB")
         XCTAssertFalse(store.capture(URL(string: "https://evil.example/join#code=CRAI-EVIL-CODE")!))
-        XCTAssertFalse(store.capture(URL(string: "https://chorai.com/join?code=CRAI-LEAK")!))
-        XCTAssertFalse(store.capture(URL(string: "https://chorai.com/join#ref=WAITLIST01")!))
-        XCTAssertFalse(store.capture(URL(string: "https://chorai.com/other#code=CRAI-OTHER")!))
+        XCTAssertFalse(store.capture(URL(string: "https://chorai.app/join?code=CRAI-LEAK")!))
+        XCTAssertFalse(store.capture(URL(string: "https://chorai.app/join#ref=WAITLIST01")!))
+        XCTAssertFalse(store.capture(URL(string: "https://chorai.app/other#code=CRAI-OTHER")!))
+        for invalid in [
+            "https://chorai.com/join#code=CRAI-OLD1",
+            "https://www.chorai.app/join#code=CRAI-NONE",
+            "http://chorai.app/join#code=CRAI-1111",
+            "https://name@chorai.app/join#code=CRAI-1111",
+            "https://chorai.app:8443/join#code=CRAI-1111",
+            "https://chorai.app/join/#code=CRAI-1111",
+            "https://chorai.app/join?other=x#code=CRAI-1111",
+            "https://chorai.app/join#code=CRAI-1111&code=CRAI-2222",
+            "https://chorai.app/join#code=CRAI-1111%26other%3Dx",
+            "https://chorai.app/join#code=CRAI-%252D1111",
+            "https://chorai.app/join#code=CRAI-123",
+            "https://chorai.app/join#code=CRAI-🪴001"
+        ] {
+            XCTAssertFalse(store.capture(URL(string: invalid)!))
+            XCTAssertEqual(codes.load(), "CRAI-AAAA-BBBB")
+        }
+        XCTAssertTrue(store.capture(URL(string: "https://chorai.app/join#code=CRAI%2D1234")!))
+        XCTAssertEqual(store.pendingCode, "CRAI-1234")
     }
 
     func testSuccessfulClaimClearsPendingCodeAndAllowsProduct() async {
@@ -32,7 +51,7 @@ final class AccessStoreTests: XCTestCase {
         )
         let codes = CodeMemoryStore()
         codes.save("CRAI-AAAA-BBBB")
-        let store = AccessStore(service: service, codes: codes, hosts: ["chorai.com"])
+        let store = AccessStore(service: service, codes: codes, hosts: ["chorai.app"])
 
         await store.claim()
 
@@ -56,7 +75,7 @@ final class AccessStoreTests: XCTestCase {
         )
         let codes = CodeMemoryStore()
         codes.save("CRAI-7KQ9")
-        let store = AccessStore(service: service, codes: codes, hosts: ["chorai.com"])
+        let store = AccessStore(service: service, codes: codes, hosts: ["chorai.app"])
 
         await store.claim()
 
@@ -76,7 +95,7 @@ final class AccessStoreTests: XCTestCase {
         let store = AccessStore(
             service: service,
             codes: CodeMemoryStore(),
-            hosts: ["chorai.com"]
+            hosts: ["chorai.app"]
         )
 
         await store.load()
@@ -87,7 +106,7 @@ final class AccessStoreTests: XCTestCase {
     func testVerifiedAdministratorCanEnterAndLaterDenialClosesAccess() async {
         let service = AccessServiceStub()
         service.stateResult = .success(AccessState(mode: "unavailable", status: "allowed", scope: nil, reasonCode: "admin_bypass"))
-        let store = AccessStore(service: service, codes: CodeMemoryStore(), hosts: ["chorai.com"])
+        let store = AccessStore(service: service, codes: CodeMemoryStore(), hosts: ["chorai.app"])
         await store.load()
         XCTAssertEqual(store.phase, .allowed)
         service.stateResult = .success(AccessState(mode: "private_beta", status: "required", scope: nil, reasonCode: "grant_required"))
@@ -100,7 +119,7 @@ final class AccessStoreTests: XCTestCase {
         service.claimResult = .failure(AccessStubError.failed)
         let codes = CodeMemoryStore()
         codes.save("CRAI-AAAA-BBBB")
-        let store = AccessStore(service: service, codes: codes, hosts: ["chorai.com"])
+        let store = AccessStore(service: service, codes: codes, hosts: ["chorai.app"])
 
         await store.claim()
         await store.claim()
@@ -119,7 +138,7 @@ final class AccessStoreTests: XCTestCase {
         let service = AccessServiceStub()
         service.claimResult = .failure(AccessStubError.failed)
         let codes = CodeMemoryStore()
-        let store = AccessStore(service: service, codes: codes, hosts: ["chorai.com"])
+        let store = AccessStore(service: service, codes: codes, hosts: ["chorai.app"])
 
         store.save("CRAI-AAAA-BBBB")
         await store.claim()

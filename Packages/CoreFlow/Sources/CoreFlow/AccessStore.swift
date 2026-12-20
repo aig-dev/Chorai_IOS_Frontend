@@ -46,17 +46,24 @@ public final class AccessStore: ObservableObject {
 
     @discardableResult
     public func capture(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https",
-              let host = url.host?.lowercased(),
-              hosts.contains(host),
-              url.path == "/join",
-              url.query == nil,
-              let fragment = url.fragment,
-              let components = URLComponents(string: "https://join.invalid/?\(fragment)"),
-              let items = components.queryItems,
-              items.count == 1,
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https",
+              let host = parts.host?.lowercased(), hosts.contains(host),
+              parts.user == nil, parts.password == nil, parts.port == nil || parts.port == 443,
+              parts.percentEncodedPath == "/join", parts.query == nil,
+              let fragment = parts.percentEncodedFragment else {
+            return false
+        }
+        // Decode once, after splitting. An encoded delimiter is part of the
+        // value and must never turn into another parameter.
+        var parameters = URLComponents()
+        parameters.percentEncodedQuery = fragment
+        guard let items = parameters.queryItems, items.count == 1,
               items[0].name == "code",
-              let code = Self.normalized(items[0].value) else {
+              let code = Self.normalized(items[0].value),
+              (9...64).contains(code.utf8.count),
+              code.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0)
+                  || (48...57).contains($0) || $0 == 45 }) else {
             return false
         }
         save(code)

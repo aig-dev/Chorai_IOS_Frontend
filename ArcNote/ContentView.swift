@@ -25,7 +25,7 @@ struct ContentView: View {
     @StateObject private var accessStore = AccessStore(
         service: NetworkAccess.shared,
         codes: KeychainStore.shared,
-        hosts: ["chorai.com"]
+        hosts: ["chorai.app"]
     )
 
     var body: some View {

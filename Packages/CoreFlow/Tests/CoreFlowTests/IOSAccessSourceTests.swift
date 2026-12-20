@@ -263,7 +263,11 @@ final class IOSAccessSourceTests: XCTestCase {
         XCTAssertTrue(
             entitlements.contains("com.apple.developer.associated-domains")
         )
-        XCTAssertTrue(entitlements.contains("applinks:chorai.com"))
+        XCTAssertTrue(entitlements.contains("applinks:chorai.app"))
+        XCTAssertFalse(entitlements.contains("applinks:chorai.com"))
+        let content = try source("ArcNote/ContentView.swift")
+        XCTAssertTrue(content.contains(#"hosts: ["chorai.app"]"#))
+        XCTAssertFalse(content.contains("chorai.com"))
         XCTAssertTrue(project.contains("AccessGateView.swift in Sources"))
         XCTAssertTrue(project.contains("KeychainStore.swift in Sources"))
     }
