@@ -1,5 +1,11 @@
 # iOS execution boundaries
 
+## Isolated API acceptance
+
+The [local runner](../../scripts/check-local-api.sh) is invoked by the Go server’s opt-in `TestPrivateBetaIOSRoundTrip`. It requires a dedicated simulator UUID supplied in `IOS_DEVICE`, a loopback test database, two disposable versioned object buckets and the adjacent Go and iOS checkouts. Set `IOS_DERIVED_DATA` to a dedicated build directory if needed. From `Chorai_Go/chorai-go` with the fixtures configured, run `go test -race -count=1 -tags=chorai_ios -timeout=30m -v ./cmd/server -run '^TestPrivateBetaIOSRoundTrip$'`. Verify that this test ran and the runner counted all six CoreFlow and two hosted tests.
+
+The Go fixture issues a private invitation and a local email verification code. It does not deliver mail. The signup test uses the native account and notification clients with synthetic device bytes. The phone account exercises deletion, refused login, explicit recovery and logout. Neither test sends an alert. Only temporary files contain the synthetic account inputs. The Swift synchronization tests use a run-specific temporary directory for stores and receipts.
+
 ## Optional device notifications
 
 Settings shows one Push notifications switch. [DeviceAlerts](../../Packages/CoreFlow/Sources/CoreFlow/DeviceAlerts.swift) asks for system permission only after opt-in, then requests a fresh token from iOS. It keeps the environment and account preference and the server registration ID. Tokens are never written to defaults or shown in the UI. Token updates run serially with the verified session. A permission change or explicit opt-out stops local registration. If disconnecting fails, a new verified activation retries the saved receipt. Signing out clears the preference and attempts to unregister with the previous session. Go also rejects delivery to a revoked, expired or replaced session.

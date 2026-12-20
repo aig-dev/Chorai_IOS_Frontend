@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-12-20 — Isolated API acceptance
+
+Verified all six protocol 3 synchronization tests against the Go API, PostgreSQL and versioned local objects. The iPhone 17 simulator passed both account journeys. The server verified a single invitation claim, retired registrations, a restoration receipt and no remaining active sessions for the tested accounts. The default suite skips these opt-in journeys without private fixtures.
+
 ## 2026-12-20 — Optional device notifications
 
 Added the optional switch, permission and token callbacks, scoped register and remove requests, and an inbox destination. Seven state tests, two HTTP contract tests and four UI journeys covered opt-in, denied permission, rotation, identity change, late replies, failed revocation, retry and inbox access. A dedicated simulator also passed the system permission, banner and tap exercise, including after the user had previously granted permission. The production gateway was not contacted.

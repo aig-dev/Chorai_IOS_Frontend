@@ -1,0 +1,54 @@
+#!/bin/bash
+# Invoked by TestPrivateBetaIOSRoundTrip. Only this run's directory receives fixtures.
+set -euo pipefail
+umask 077
+part=$1
+dir=$2
+origin=$3
+[[ $origin =~ ^http://127\.0\.0\.1:[0-9]+$ && -d "$dir" && -f "$dir/session.json" ]] || exit 2
+[[ ${IOS_DEVICE:-} =~ ^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$ ]] || {
+  echo "Set IOS_DEVICE to a dedicated iPhone simulator UUID" >&2
+  exit 2
+}
+build=${IOS_DERIVED_DATA:-"$dir/build"}
+if [[ "$part" == notes ]]; then
+  export CHORAI_M1_SESSION_FILE="$dir/session.json" CHORAI_M2_SESSION_FILE="$dir/session.json"
+  export CHORAI_M2_IMAGE_FILE="$dir/sample.png"
+  export TMPDIR="$dir/"
+  log="$dir/sync.log"
+  result=0
+  swift test --package-path Packages/CoreFlow --scratch-path "$build/core" -j 4 \
+    --filter 'NoteSync(M2)?LiveAPITests' >"$log" 2>&1 || result=$?
+  grep -E '^(Test Case .* (failed|passed|skipped)|[[:space:]]*Executed [[:digit:]]+ tests)' "$log" || true
+  [[ $result == 0 ]] && grep -q 'Executed 6 tests, with 0 failures' "$log" || {
+    grep -E -o '([A-Za-z0-9_]+[.]swift:[0-9]+|loopback HTTP failure [A-Z]+|[0-9]{3} (notReady|unauthorized|unsupportedDocument))' "$log" | head -20 || true
+    exit 1
+  }
+  exit 0
+fi
+[[ "$part" == accounts ]] || exit 2
+export TEST_RUNNER_CHORAI_API_BASE_URL="$origin"
+export TEST_RUNNER_CHORAI_UI_TEST_DELETION_FIXTURE="$dir/deletion.json"
+export TEST_RUNNER_CHORAI_UI_TEST_SIGNUP_FIXTURE="$dir/signup.json"
+result=0
+xcodebuild -quiet test -project ArcNote.xcodeproj -scheme ArcNoteTests \
+  -parallel-testing-enabled NO -destination "platform=iOS Simulator,id=$IOS_DEVICE" \
+  -derivedDataPath "$build/app" -clonedSourcePackagesDirPath "$build/packages" \
+  -disableAutomaticPackageResolution -skipPackageUpdates -jobs 4 \
+  -only-testing:ArcNoteTests/IsolatedAccountDeletionTests \
+  -resultBundlePath "$dir/Account.xcresult" >"$dir/app.log" 2>&1 || result=$?
+if [[ ! -d "$dir/Account.xcresult" ]]; then
+  echo "Native account host did not start" >&2
+  exit 1
+fi
+xcrun xcresulttool get test-results summary --path "$dir/Account.xcresult" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+print("Native account tests", data["result"], data["passedTests"], "passed,", data["skippedTests"], "skipped")
+for failure in data.get("testFailures", []):
+    text = failure["failureText"]
+    tags = ("decodingError", "unauthorized", "forbidden", "XCTAssert", "XCTUnwrap", "lacks private beta access", "serverError", "api(statusCode")
+    print(failure["testName"], next((tag for tag in tags if tag in text), "check isolated fixture"))
+if data["result"] != "Passed" or data["passedTests"] != 2 or data["skippedTests"]:
+    sys.exit(1)'
+exit "$result"

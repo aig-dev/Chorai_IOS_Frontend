@@ -20,7 +20,7 @@ final class NoteSyncLiveAPITests: XCTestCase {
         let endpoint = try unwrap(object["api_base_url"] as? String)
         guard let host = URL(string: endpoint)?.host, ["127.0.0.1", "localhost"].contains(host) else { throw XCTSkip("Live API fixture must be loopback") }
         let scope = NoteStoreScope(actorID: actor, environmentID: endpoint)
-        let directory = URL(fileURLWithPath: "/tmp/chorai-m1-20261105/live-client-tests").appendingPathComponent(UUID().uuidString)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("chorai-m1-20261105/live-client-tests").appendingPathComponent(UUID().uuidString)
         return (try await NoteLocalStore.open(rootURL: directory, scope: scope), M1LiveTransport(scope: scope, token: token))
     }
 

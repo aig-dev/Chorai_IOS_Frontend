@@ -56,6 +56,45 @@ final class AuthNoteAccessTests: XCTestCase {
 
 @MainActor
 final class IsolatedAccountDeletionTests: XCTestCase {
+    func testPrivateBetaSignupAndDeviceRegistrationAgainstIsolatedGo() async throws {
+        struct Fixture: Decodable {
+            let origin: String
+            let email: String
+            let password: String
+            let verification: String
+            let invitation: String
+        }
+        guard let path = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_SIGNUP_FIXTURE"] else {
+            throw XCTSkip("Requires a disposable signup and local verification code")
+        }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        guard let url = APIEnvironment.normalizedBaseURL(from: fixture.origin),
+              url.host == "127.0.0.1", url.port != nil, APIConfiguration.baseURL == fixture.origin,
+              fixture.email.hasSuffix("@example.invalid") else { return XCTFail("Expected isolated signup origin") }
+
+        let auth = AuthManager.shared
+        auth.invalidateLocalSession()
+        defer { auth.invalidateLocalSession() }
+        _ = try await NetworkManager.firstValue(auth.register(
+            username: "native_qa", email: fixture.email, password: fixture.password,
+            verificationCode: fixture.verification, accessCode: fixture.invitation,
+            idempotencyKey: UUID().uuidString
+        ))
+        guard auth.canEnterProduct, auth.currentUser?.email == fixture.email else {
+            return XCTFail("New account lacks private beta access")
+        }
+        let client = try XCTUnwrap(NetworkManager.shared.deviceAlertClient())
+        let first = try await client.register(deviceToken: String(repeating: "01", count: 32))
+        let repeated = try await client.register(deviceToken: String(repeating: "01", count: 32))
+        XCTAssertTrue(first == repeated)
+        let second = try await client.register(deviceToken: String(repeating: "02", count: 32))
+        XCTAssertTrue(first != second)
+        try await client.remove(id: first)
+        try await client.remove(id: second)
+        _ = try await NetworkManager.firstValue(auth.logoutCurrentSession())
+        XCTAssertFalse(auth.isAuthenticated)
+    }
+
     // Opt-in only. Accept a specific loopback server and synthetic account.
     // Do not send fixture credentials through XCUIElement.typeText, which logs input.
     func testPhoneDeletionAndRecoveryAgainstIsolatedGo() async throws {
