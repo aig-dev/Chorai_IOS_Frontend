@@ -7,6 +7,7 @@
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:chorai.app</string>
+		<string>applinks:product.chorai.app</string>
 	</array>
 	<key>com.apple.developer.applesignin</key>
 	<array>

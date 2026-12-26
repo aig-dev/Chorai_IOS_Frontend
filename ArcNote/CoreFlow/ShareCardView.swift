@@ -5,8 +5,11 @@ import UIKit
 struct ShareCardView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var store: ShareCardStore
+    @State private var destination: NoteLink?
+    private let cardID: String
 
     init(cardID: String) {
+        self.cardID = cardID
         _store = StateObject(
             wrappedValue: ShareCardStore(
                 cardID: cardID,
@@ -19,9 +22,14 @@ struct ShareCardView: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("Share this note as an image.")
-                        .font(.body)
-                    Text("Choose where to send it using the iOS share sheet. Sharing does not change this note’s privacy.")
+                    if let destination {
+                        ShareLink(item: destination.url) {
+                            Label(destination.ownerOnly ? "Link for myself" : "Share link", systemImage: "link")
+                                .frame(minHeight: 44)
+                        }
+                        .accessibilityIdentifier("share-card.link")
+                    }
+                    Text("Links keep the note’s privacy. Shared images cannot be recalled.")
                         .font(.footnote)
                         .foregroundStyle(ChoraiTheme.secondaryInk)
                     action
@@ -53,8 +61,9 @@ struct ShareCardView: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .task {
+        .task(id: cardID) {
             store.load()
+            destination = try? await NetworkCoreShareService().link(cardID: cardID)
         }
         .sheet(item: nativeSharePayload) { payload in
             NativeShareController(items: nativeItems(payload))

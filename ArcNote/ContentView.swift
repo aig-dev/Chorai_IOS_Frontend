@@ -16,6 +16,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var authManager = AuthManager.shared
     @StateObject private var localNotes = LocalNotesController.shared
+    @State private var pendingNoteLink: PendingNoteLink?
     @State private var showReauthentication = false
     @State private var cancellables = Set<AnyCancellable>()
     @State private var appleSignInDelegate: AppleSignInDelegate?
@@ -64,6 +65,10 @@ struct ContentView: View {
             Task { await authManager.checkAppleCredential() }
         }
         .onOpenURL { url in
+            if let id = NoteLink.incoming(url, origin: APIEnvironment.production.webOrigin) {
+                pendingNoteLink = PendingNoteLink(id: id, actorID: authManager.currentUser?.id)
+                return
+            }
             guard signupRequiresCode || authManager.isAuthenticated else { return }
             _ = accessStore.capture(url)
         }
@@ -81,6 +86,7 @@ struct ContentView: View {
         .sheet(isPresented: $showReauthentication) { NavigationStack { SignInView() } }
         .onChange(of: authManager.sessionPhase) { phase in
             if phase == .verified || phase == .signedOut { showReauthentication = false }
+            if phase == .signedOut { pendingNoteLink = nil }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("NoteSyncSignIn"))) { _ in
             showReauthentication = true
@@ -120,7 +126,7 @@ struct ContentView: View {
                     ChooseInterestsView(onComplete: authManager.completeInterestSelection)
                 }
             } else {
-                TabBarView()
+                TabBarView(pendingNoteLink: $pendingNoteLink)
                     .id(authManager.currentNoteScope)
                     #if DEBUG
                     .modifier(PreloadedGuideUITestMount())

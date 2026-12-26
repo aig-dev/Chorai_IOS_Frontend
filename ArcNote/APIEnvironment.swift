@@ -36,6 +36,13 @@ enum APIEnvironment: String, CaseIterable {
         static let campaign = "/api/v1/access/campaign"
     }
 
+    var webOrigin: URL {
+        switch self {
+        case .local: return URL(string: "http://127.0.0.1:3000")!
+        case .production: return baseURL
+        }
+    }
+
     var baseURL: URL {
         let rawValue: String
         switch self {

@@ -51,6 +51,18 @@ struct NetworkCoreShareService: CoreShareServing, Sendable {
         self.isCurrentSession = network.captureSessionCheck()
     }
 
+    @MainActor
+    func link(cardID: String) async throws -> NoteLink {
+        let expected = try requestCardID(cardID)
+        let response = try await firstValue(cardID: cardID) { id in network.getCard(id: id) }
+        guard response.success, response.data.id == expected,
+              let link = NoteLink.destination(
+                id: expected, isPublic: response.data.isPublic, isOwner: response.data.isOwner,
+                origin: APIConfiguration.configuredEnvironment.webOrigin
+              ) else { throw CoreShareError.invalidResponse(code: "note_link_unavailable") }
+        return link
+    }
+
     func preview(cardID: String) async throws -> ShareCardPreview {
         do {
             let response = try await firstValue(cardID: cardID) { serverCardID in

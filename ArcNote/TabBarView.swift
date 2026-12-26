@@ -18,6 +18,7 @@ struct TabBarView: View {
     @State private var hasRoutedInitialOnboardingState = false
     @State private var libraryCardRouteCoverageDepth = 0
     @State private var isLibrarySurfaceVisible = false
+    @Binding private var pendingNoteLink: PendingNoteLink?
     @State private var shareRoute: ShareRoute?
     @State private var reportRoute: ReportRoute?
     @State private var lastSelectedTab: CoreTab = .flow
@@ -35,6 +36,20 @@ struct TabBarView: View {
     @State private var exploreDetailSmokeAutoStarted = false
     @State private var visibleExploreCardId: String? = nil
     #endif
+
+    init(pendingNoteLink: Binding<PendingNoteLink?> = .constant(nil)) {
+        _pendingNoteLink = pendingNoteLink
+    }
+
+    private func followNoteLink() {
+        guard scenePhase == .active, authManager.canEnterProduct,
+              let actorID = authManager.currentUser?.id, var pending = pendingNoteLink else { return }
+        pendingNoteLink = nil
+        guard let id = pending.take(verifiedActorID: actorID) else { return }
+        showSideMenu = false
+        showPopupMenu = false
+        navigationPaths[coordinator.selectedTab, default: NavigationPath()].append(TabRoute.detail(id))
+    }
 
     private enum TabRoute: Hashable {
         case spark(String)
@@ -784,7 +799,10 @@ struct TabBarView: View {
             libraryCardRouteCoverageDepth = 0
             isLibrarySurfaceVisible = false
         }
+        .onChange(of: pendingNoteLink) { _ in followNoteLink() }
+        .onChange(of: scenePhase) { _ in followNoteLink() }
         .onChange(of: allowsCommunityTabs) { allowed in
+            if allowed { followNoteLink() }
             if !allowed { coordinator.selectedTab = .library }
         }
         .onChange(of: onboardingStore.phase) { _ in
@@ -833,6 +851,7 @@ struct TabBarView: View {
             if !allowsCommunityTabs { coordinator.selectedTab = .library }
             lastSelectedTab = coordinator.selectedTab
             routeInitialOnboardingState()
+            followNoteLink()
         }
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("ExploreVisibleRecommendedCardChanged"))) { notification in

@@ -1621,6 +1621,23 @@ final class NetworkShareIdentityTests: XCTestCase {
         return NetworkCoreShareService(network: network, resolveLocalCardID: { identity.resolve($0) })
     }
 
+    func testReaderAndOwnerLinksNeedOnlyTheCurrentNote() async throws {
+        let fixture = HTTPFixture()
+        let local = localID
+        let service = service(fixture, identity: Identity("ast_server"))
+        let reader = try await response(fixture, path: "/api/cards/ast_server",
+            body: #"{"success":true,"data":{"id":"ast_server","content":"held","is_public":true}}"#) {
+            try await service.link(cardID: local)
+        }
+        XCTAssertEqual(reader.url.path, "/share/n/ast_server")
+        let owner = try await response(fixture, path: "/api/cards/ast_server",
+            body: #"{"success":true,"data":{"id":"ast_server","content":"held","is_owner":true,"is_public":false}}"#) {
+            try await service.link(cardID: local)
+        }
+        XCTAssertEqual(owner.url.fragment, "/note/ast_server")
+        XCTAssertEqual(fixture.count, 2)
+    }
+
     func testSynchronizedLocalShareResolvesPreviewImageAndPin() async throws {
         let fixture = HTTPFixture()
         let identity = Identity("ast_server")
