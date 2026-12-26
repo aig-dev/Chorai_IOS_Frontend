@@ -183,6 +183,9 @@
 		F0C9B2094CE23E011AD29001 /* AuthNoteAccessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C9B2094CE23E011AD29002 /* AuthNoteAccessTests.swift */; };
 		347BB35375D545E9B0A9BBB0 /* ChatDetailManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D90B74C4070401F8591EB42 /* ChatDetailManagerTests.swift */; };
 		90A913C4CFA352F6C4AD41EC /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 8884006713F613145F4A8FBC /* PrivacyInfo.xcprivacy */; };
+		CB04000126AC00000000000F /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB04000126AC000000000006 /* ShareViewController.swift */; };
+		CB04000126AC000000000010 /* SharedCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB04000126AC000000000007 /* SharedCapture.swift */; };
+		CB04000126AC00000000000A /* ChoraiShare.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = CB04000126AC000000000002 /* ChoraiShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -194,7 +197,28 @@
 			remoteInfo = ArcNote;
 		};
 		AFCC97E1D7489ECE0D37DBC5 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 1B48AE292E30967F0090CF86 /* Project object */; proxyType = 1; remoteGlobalIDString = 1B48AE302E30967F0090CF86; remoteInfo = ArcNote; };
+		CB04000126AC00000000000B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1B48AE292E30967F0090CF86 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CB04000126AC000000000001;
+			remoteInfo = ChoraiShare;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		CB04000126AC00000000000E /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				CB04000126AC00000000000A /* ChoraiShare.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		1B055F4D2E4E08EE00896B01 /* ChatDetailView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ChatDetailView.swift; sourceTree = "<group>"; };
@@ -373,6 +397,11 @@
 		F0C9B2094CE23E011AD29002 /* AuthNoteAccessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ArcNoteTests/AuthNoteAccessTests.swift"; sourceTree = SOURCE_ROOT; };
 		0D90B74C4070401F8591EB42 /* ChatDetailManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ArcNoteTests/ChatDetailManagerTests.swift"; sourceTree = SOURCE_ROOT; };
 		8884006713F613145F4A8FBC /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		CB04000126AC000000000002 /* ChoraiShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ChoraiShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		CB04000126AC000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		CB04000126AC000000000005 /* ChoraiShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ChoraiShare.entitlements; sourceTree = "<group>"; };
+		CB04000126AC000000000006 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		CB04000126AC000000000007 /* SharedCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SharedCapture.swift; path = Packages/CoreFlow/Sources/CoreFlow/SharedCapture.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -400,6 +429,7 @@
 			isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (
 			); runOnlyForDeploymentPostprocessing = 0;
 		};
+		CB04000126AC000000000009 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -407,6 +437,7 @@
 			isa = PBXGroup;
 			children = (
 				1B48AE332E30967F0090CF86 /* ArcNote */,
+				CB04000126AC000000000003 /* ChoraiShare */,
 				A00000012F50000100000004 /* ArcNoteUITests */,
 				A20000012FA0000000000003 /* Config */,
 				1B48AE322E30967F0090CF86 /* Products */,
@@ -418,6 +449,7 @@
 			children = (
 				94797D021B8B96AE3105383D /* ArcNoteTests.xctest */,
 				1B48AE312E30967F0090CF86 /* ArcNote.app */,
+				CB04000126AC000000000002 /* ChoraiShare.appex */,
 				A00000012F50000100000003 /* ArcNoteUITests.xctest */,
 			);
 			name = Products;
@@ -644,6 +676,17 @@
 				48849BFA164B2466D17666B9 /* CardPreviewReaderTests.swift */,
 				4405F0504AC8A94BFB039854 /* ExecutionBoundaryBaselineTests.swift */,
 			); path = ArcNoteTests; sourceTree = "<group>"; };
+		CB04000126AC000000000003 /* ChoraiShare */ = {
+			isa = PBXGroup;
+			children = (
+				CB04000126AC000000000006 /* ShareViewController.swift */,
+				CB04000126AC000000000007 /* SharedCapture.swift */,
+				CB04000126AC000000000004 /* Info.plist */,
+				CB04000126AC000000000005 /* ChoraiShare.entitlements */,
+			);
+			path = ChoraiShare;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -654,10 +697,12 @@
 				1B48AE2D2E30967F0090CF86 /* Sources */,
 				1B48AE2E2E30967F0090CF86 /* Frameworks */,
 				1B48AE2F2E30967F0090CF86 /* Resources */,
+				CB04000126AC00000000000E /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				CB04000126AC00000000000C /* PBXTargetDependency */,
 			);
 			name = ArcNote;
 			packageProductDependencies = (
@@ -693,6 +738,20 @@
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 		CEF0A8A6F2E96EF0BE00FA1C /* ArcNoteTests */ = {isa = PBXNativeTarget; buildConfigurationList = 86D936EFB3E04A42D87F14DB /* Test configurations */; buildPhases = (4391C694BDD7A447A202F623 /* PBXSourcesBuildPhase */, 88CFF8759ECF2267C2AC2BCC /* PBXFrameworksBuildPhase */, 5FB688396DA40076544D1E89 /* PBXResourcesBuildPhase */,); buildRules = (); dependencies = (CF08291ED8AA06A792DE39E6 /* PBXTargetDependency */,); name = ArcNoteTests; productName = ArcNoteTests; productReference = 94797D021B8B96AE3105383D /* ArcNoteTests.xctest */; productType = "com.apple.product-type.bundle.unit-test"; };
+		CB04000126AC000000000001 /* ChoraiShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CB04000126AC00000000000D /* Build configuration list for PBXNativeTarget "ChoraiShare" */;
+			buildPhases = (
+				CB04000126AC000000000008 /* Sources */,
+				CB04000126AC000000000009 /* Frameworks */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = ChoraiShare;
+			productName = ChoraiShare;
+			productReference = CB04000126AC000000000002 /* ChoraiShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -732,6 +791,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				CB04000126AC000000000001 /* ChoraiShare */,
 				CEF0A8A6F2E96EF0BE00FA1C /* ArcNoteTests */,
 				1B48AE302E30967F0090CF86 /* ArcNote */,
 				A00000012F50000100000008 /* ArcNoteUITests */,
@@ -949,6 +1009,15 @@
 				3FAFD34EAC1CD093CEB3276C /* ExecutionBoundaryBaselineTests.swift in Sources */,
 			); runOnlyForDeploymentPostprocessing = 0;
 		};
+		CB04000126AC000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CB04000126AC00000000000F /* ShareViewController.swift in Sources */,
+				CB04000126AC000000000010 /* SharedCapture.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -958,6 +1027,7 @@
 			targetProxy = A00000012F5000010000000C /* PBXContainerItemProxy */;
 		};
 		CF08291ED8AA06A792DE39E6 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 1B48AE302E30967F0090CF86 /* ArcNote */; targetProxy = AFCC97E1D7489ECE0D37DBC5 /* PBXContainerItemProxy */; };
+		CB04000126AC00000000000C /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = CB04000126AC000000000001 /* ChoraiShare */; targetProxy = CB04000126AC00000000000B /* PBXContainerItemProxy */; };
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -1356,6 +1426,75 @@
                 TARGETED_DEVICE_FAMILY = 1;
                 SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
             }; name = "Debug-Production"; };
+		CB04000126AC000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A20000012FA0000000000001 /* Local.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ChoraiShare/ChoraiShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 67;
+				DEVELOPMENT_TEAM = 3YVRHRU9YA;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ChoraiShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 2.1.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.michen.arcnote.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = "Debug";
+		};
+		CB04000126AC000000000012 /* Debug-Production */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A20000012FA0000000000002 /* Production.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ChoraiShare/ChoraiShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 67;
+				DEVELOPMENT_TEAM = 3YVRHRU9YA;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ChoraiShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 2.1.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.michen.arcnote.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = "Debug-Production";
+		};
+		CB04000126AC000000000013 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A20000012FA0000000000002 /* Production.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ChoraiShare/ChoraiShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 67;
+				DEVELOPMENT_TEAM = 3YVRHRU9YA;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ChoraiShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 2.1.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.michen.arcnote.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = "Release";
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1390,6 +1529,16 @@
 			defaultConfigurationName = Release;
 		};
 		86D936EFB3E04A42D87F14DB /* Test configurations */ = {isa = XCConfigurationList; buildConfigurations = (B8681F06B00EF70769E4BC51 /* Debug */, 20E254161FF83B29C4AC52D3 /* Release */, 6C83B881047D101C2A43D513 /* Debug-Production */,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		CB04000126AC00000000000D /* Build configuration list for PBXNativeTarget "ChoraiShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CB04000126AC000000000011 /* Debug */,
+				CB04000126AC000000000012 /* Debug-Production */,
+				CB04000126AC000000000013 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */

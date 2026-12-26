@@ -34,6 +34,11 @@ case "$part" in
     suite=IsolatedAccountDeletionTests
     expected=2
     ;;
+  capture)
+    export TEST_RUNNER_CHORAI_UI_TEST_CAPTURE_FIXTURE="$dir/inbox.json"
+    suite=IsolatedCaptureHandoffTests
+    expected=1
+    ;;
   inbox)
     export TEST_RUNNER_CHORAI_UI_TEST_INBOX_FIXTURE="$dir/inbox.json"
     suite=IsolatedInboxHandoffTests

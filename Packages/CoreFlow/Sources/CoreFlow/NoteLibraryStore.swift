@@ -216,6 +216,29 @@ public final class NoteLibraryStore: ObservableObject {
         return try result.get()
     }
 
+    /// A replay after the local commit must never replace an edit made in the host app.
+    public func importSharedCaptures(from inbox: SharedCaptureInbox, scope expected: NoteStoreScope) async throws {
+        let (store, epoch) = try await context(expected)
+        let entries = try await inbox.pending(actorID: expected.actorID, environment: expected.environmentID)
+        for item in entries {
+            try check(epoch)
+            let note: OfflineNote
+            do {
+                note = try await store.create(body: item.noteBody(), localID: item.id.uuidString)
+            } catch NoteLocalStoreError.duplicateIdentity {
+                guard let existing = try await store.note(localID: item.id.uuidString) else {
+                    throw NoteLocalStoreError.noteNotFound
+                }
+                note = existing
+            }
+            try check(epoch)
+            publish([note])
+            if !note.isSynchronized { await coordinator?.localDidChange(localID: note.localID) }
+            try check(epoch)
+            try await inbox.acknowledge(item.id, actorID: expected.actorID, environment: expected.environmentID)
+        }
+    }
+
     public func save(identifier: String?, createID: String, body: OfflineNoteBody,
                      scope expectedScope: NoteStoreScope? = nil, observedBodyRevision: Int64? = nil) async throws -> OfflineNote {
         let (store, epoch) = try await context(expectedScope)

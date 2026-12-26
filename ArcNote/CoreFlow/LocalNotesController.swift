@@ -81,6 +81,7 @@ final class LocalNotesController: ObservableObject {
     private var accessTask: Task<Void, Never>?
     @Published private(set) var scopeTransition: NoteScopeTransitionState = .ready
     private(set) var editors: [UUID: LocalNoteEditorPersistenceSession] = [:]
+    private var captureInbox: SharedCaptureInbox?
     private let access: () -> (scope: NoteStoreScope?, cloudEnabled: Bool)
 
     private convenience init() {
@@ -92,6 +93,11 @@ final class LocalNotesController: ObservableObject {
             return (auth.canOpenLocalNotes ? auth.currentNoteScope : nil,
                     auth.canEnterProduct && NetworkManager.shared.isConnected)
         })
+        #if DEBUG
+        if !LocalDevelopmentPreview.isEnabled { captureInbox = SharedCaptureInbox.appGroup() }
+        #else
+        captureInbox = SharedCaptureInbox.appGroup()
+        #endif
         AuthManager.shared.objectWillChange.receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.refreshAccess() }.store(in: &subscriptions)
         NetworkManager.shared.$isConnected.removeDuplicates().receive(on: DispatchQueue.main)
@@ -126,6 +132,9 @@ final class LocalNotesController: ObservableObject {
         let previous = accessTask
         let task = Task {
             await previous?.value
+            if self.scopeTransition == .failed || self.library.scope != self.access().scope {
+                try? await self.captureInbox?.unbind()
+            }
             guard self.scopeTransition != .failed else { return }
             while true {
                 let target = self.access()
@@ -148,6 +157,20 @@ final class LocalNotesController: ObservableObject {
                 await self.library.configure(scope: latest.scope, cloudEnabled: cloud)
                 guard self.library.scope == self.access().scope else { continue }
                 self.scopeTransition = .ready
+                if let inbox = self.captureInbox {
+                    if let scope = latest.scope, self.library.localError == nil {
+                        do {
+                            try await inbox.bind(actorID: scope.actorID, environment: scope.environmentID)
+                            guard self.access().scope == scope else { continue }
+                            if self.foreground {
+                                try await self.library.importSharedCaptures(from: inbox, scope: scope)
+                            }
+                        } catch {
+                            // Undelivered items remain protected on disk until the next activation.
+                        }
+                    } else { try? await inbox.unbind() }
+                    guard self.access().scope == latest.scope else { continue }
+                }
                 if cloud { Task { await self.library.synchronize() } }
                 return
             }

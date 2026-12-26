@@ -462,3 +462,39 @@ private actor LibraryManifestGate: NoteSyncServing {
     func upload(_ attachment: NoteLocalAttachment, data: Data) async throws -> NoteSyncUploadReceipt { throw NoteSyncFailure.notReady }
     func downloadAttachment(assetID: String, mediaRef: String) async throws -> NoteSyncDownloadedAttachment { throw NoteSyncFailure.notReady }
 }
+
+extension NoteLibraryStoreTests {
+    func testShareSurvivesOfflineReopenAndReplayAfterLocalEdit() async throws {
+        let inbox = SharedCaptureInbox(directory: root.appendingPathComponent("share"))
+        let service = LibraryManifestGate(scope: a)
+        let library = NoteLibraryStore(rootURL: root, service: { _ in service })
+        try await inbox.bind(actorID: a.actorID, environment: a.environmentID)
+        let current = try await inbox.current()
+        let session = try XCTUnwrap(current)
+        let item = SharedCapture.received(text: "Only A", url: nil)
+        try await inbox.enqueue(item, for: session)
+        await library.configure(scope: b, cloudEnabled: false)
+        do { try await library.importSharedCaptures(from: inbox, scope: a); XCTFail("wrong account") }
+        catch NoteLocalStoreError.invalidScope {}
+        XCTAssertTrue(library.notes.isEmpty)
+        await library.configure(scope: a, cloudEnabled: false)
+        try await library.importSharedCaptures(from: inbox, scope: a)
+        let original = try XCTUnwrap(library.notes.first)
+        XCTAssertFalse(original.isPublic)
+        XCTAssertEqual(original.localID, item.id.uuidString)
+        _ = try await library.save(identifier: "local-note:" + original.localID, createID: original.localID,
+                                   body: .init(content: "edited later"), scope: a)
+        await library.configure(scope: nil, cloudEnabled: false)
+        // Simulate termination between the local transaction and removing the shared file.
+        try await inbox.enqueue(item, for: session)
+        await library.configure(scope: a, cloudEnabled: false)
+        try await library.importSharedCaptures(from: inbox, scope: a)
+        XCTAssertEqual(library.notes.map(\.body.content), ["edited later"])
+        let remaining = try await inbox.pending(actorID: a.actorID, environment: a.environmentID)
+        XCTAssertTrue(remaining.isEmpty)
+        try await inbox.enqueue(.received(text: "Only A", url: nil), for: session)
+        try await library.importSharedCaptures(from: inbox, scope: a)
+        XCTAssertEqual(library.notes.count, 2)
+        await library.configure(scope: nil, cloudEnabled: false)
+    }
+}

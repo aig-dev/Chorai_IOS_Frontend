@@ -548,3 +548,11 @@ attachment reopening. The separate ordinary-account acceptance drops an actual
 committed reply, injects a malformed replay receipt, restarts the app and checks
 the original message and settlement. Source qualification and remaining release
 boundaries belong to the [Chat recovery QA record](../qa/2026-11-28-chat-send-recovery.md).
+
+## Receiving a system share
+
+The app and ChoraiShare target require the App Group `group.com.michen.arcnote.capture`. The extension bundle ID is `com.michen.arcnote.share`. Both targets use the same Local or Production configuration. Regenerate both signing profiles with the group enabled. Match the extension's build and marketing versions when advancing the app version.
+
+The host binds an opaque actor and runtime origin key to a generation only when local notes are available. A change invalidates the sheet. The extension reads text and HTTP(S) items, strips common credentials, permits editing and writes a protected per-item file after Save. Shared storage excludes backups and contains no session token. No web page or model is requested. Custom secret-bearing link formats still need review before saving. A canceled sheet leaves no note.
+
+On activation, the local library creates each item once using its UUID. It acknowledges the file only after durable local storage. A replay never replaces later edits. A different scope cannot consume the file. Entries left behind by a signed-out account remain protected until the original scope returns. Check system share availability after installing a signed build. The local UI tests use a dedicated simulator and an optional loopback page in `TEST_RUNNER_CHORAI_UI_TEST_SAFARI_SOURCE`. The hosted handoff also checks real login, account clearing, Web search, the source link and further edits with `CHORAI_EDITOR_HANDOFF=1`.

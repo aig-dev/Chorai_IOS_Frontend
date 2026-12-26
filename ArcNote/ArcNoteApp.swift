@@ -167,7 +167,10 @@ struct ArcNoteApp: App {
     @ViewBuilder
     private var rootContent: some View {
         #if DEBUG
-        if LocalDevelopmentPreview.isEnabled, ProcessInfo.processInfo.arguments.contains("--ui-test-card-engagement") {
+        if LocalDevelopmentPreview.isEnabled, ProcessInfo.processInfo.arguments.contains("--ui-test-share-inbox"),
+           let key = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_SHARE_HOST"].flatMap(UUID.init(uuidString:)) {
+            ShareHostFixture(actor: key.uuidString)
+        } else if LocalDevelopmentPreview.isEnabled, ProcessInfo.processInfo.arguments.contains("--ui-test-card-engagement") {
             FlowEngagementTestScreen()
         } else if LocalDevelopmentPreview.isEnabled, ProcessInfo.processInfo.arguments.contains("--ui-test-card-reopen") {
             NavigationStack {
@@ -4602,6 +4605,83 @@ private struct FlowEngagementTestScreen: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: LocalPreviewURLProtocol.engagementWriteObserved)
             .receive(on: DispatchQueue.main)) { _ in writeCount += 1 }
+    }
+}
+
+private struct ShareHostFixture: View {
+    let actor: String
+    private let inbox = SharedCaptureInbox.appGroup()
+    @State private var available = false
+    @State private var presenting: Sample?
+    @State private var entries: [SharedCapture]?
+    @State private var readError = false
+
+    private enum Sample: String, Identifiable { case text, both
+        var id: String { rawValue }
+    }
+    private struct Source: UIViewControllerRepresentable {
+        let sample: Sample
+        func makeUIViewController(context: Context) -> UIActivityViewController {
+            var items: [Any] = ["A sentence"]
+            if sample == .both, let link = URL(string: "https://example.invalid/article?token=remove&part=1") {
+                items.append(link)
+            }
+            return UIActivityViewController(activityItems: items, applicationActivities: nil)
+        }
+        func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+    }
+
+    var body: some View {
+        VStack(spacing: 32) {
+            if available {
+                Button("Send text") { presenting = .text }
+                Button("Send both") { presenting = .both }
+                Button("Read shares", action: readShares)
+                if readError { Text("Cannot read fixture") }
+                if let entries {
+                    Text("Received \(entries.count)")
+                    if let first = entries.first {
+                        if first.quote == "A sentence" && first.thought == "Friday proposal"
+                            && first.source == "https://example.invalid/article?part=1" {
+                            Text("Shared idea verified")
+                        }
+                        if let source = URL(string: first.source), source.host == "127.0.0.1", source.port != nil {
+                            Text("Safari link verified")
+                        }
+                    }
+                }
+                Button("Finish") {
+                    Task {
+                        if let entries {
+                            for item in entries {
+                                try? await inbox?.acknowledge(item.id, actorID: actor, environment: "local-simulator-fixture")
+                            }
+                        }
+                        try? await inbox?.unbind()
+                        available = false
+                    }
+                }
+            }
+        }
+        .sheet(item: $presenting) { Source(sample: $0) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            if available { readShares() }
+        }
+        .task {
+            guard let inbox else { return }
+            do {
+                try await inbox.bind(actorID: actor, environment: "local-simulator-fixture")
+                available = true
+                readShares()
+            } catch { available = false }
+        }
+    }
+
+    private func readShares() {
+        Task {
+            do { entries = try await inbox?.pending(actorID: actor, environment: "local-simulator-fixture") }
+            catch { readError = true }
+        }
     }
 }
 

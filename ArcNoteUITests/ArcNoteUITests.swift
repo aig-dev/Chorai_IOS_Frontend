@@ -51,6 +51,82 @@ final class ArcNoteUITests: XCTestCase {
         sparkSessionScope = "\(name).\(UUID().uuidString)"
     }
 
+    private func launchShareHost() {
+        app.launchArguments = ["--dev-preview", "--ui-test-share-inbox"]
+        app.launchEnvironment["CHORAI_UI_TEST_SHARE_HOST"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["Send text"].waitForExistence(timeout: 12))
+    }
+
+    private func openCapture(in host: XCUIApplication) {
+        let candidate = host.descendants(matching: .any).matching(NSPredicate(format: "label == 'Chorai'")).firstMatch
+        if !candidate.waitForExistence(timeout: 3) {
+            let more = host.cells.matching(NSPredicate(format: "label IN %@", ["More", "更多"])).firstMatch
+            if more.exists { more.tap() }
+        }
+        XCTAssertTrue(candidate.waitForExistence(timeout: 5))
+        candidate.tap()
+        let save = host.buttons["capture.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "enabled == true"), object: save
+        )], timeout: 8), .completed)
+    }
+
+    func testShareExtensionCancelAndPrivateCapture() {
+        launchShareHost()
+        app.buttons["Send text"].tap()
+        openCapture(in: app)
+        app.buttons["Cancel"].firstMatch.tap()
+        let close = app.buttons["header.closeButton"]
+        if close.waitForExistence(timeout: 3) { close.tap() }
+        XCTAssertTrue(app.buttons["Send text"].waitForExistence(timeout: 8))
+        app.buttons["Read shares"].tap()
+        XCTAssertTrue(app.staticTexts["Received 0"].waitForExistence(timeout: 3))
+        app.buttons["Send both"].tap()
+        openCapture(in: app)
+        let thought = app.descendants(matching: .any)["capture.thought"].firstMatch
+        XCTAssertTrue(thought.waitForExistence(timeout: 6))
+        thought.tap()
+        thought.typeText("Friday proposal")
+        app.buttons["capture.save"].tap()
+        XCTAssertTrue(app.buttons["Read shares"].waitForExistence(timeout: 8))
+        app.buttons["Read shares"].tap()
+        XCTAssertTrue(app.staticTexts["Received 1"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Shared idea verified"].exists)
+        app.buttons["Finish"].tap()
+    }
+
+    func testSafariShareToChorai() throws {
+        guard let text = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_SAFARI_SOURCE"],
+              let url = URL(string: text), url.scheme == "http", url.host == "127.0.0.1",
+              url.port != nil else { throw XCTSkip("Local Safari page required") }
+        launchShareHost()
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        guard #available(iOS 16.4, *) else { throw XCTSkip("Safari launch requires iOS 16.4") }
+        safari.open(url)
+        for label in ["Continue", "Not Now", "Done"] where safari.buttons[label].waitForExistence(timeout: 1) {
+            safari.buttons[label].tap()
+        }
+        XCTAssertTrue(safari.webViews.staticTexts["Chorai local reading"].waitForExistence(timeout: 10))
+        let closeTip = safari.buttons["xmark.circle.fill"].firstMatch
+        if closeTip.exists { closeTip.tap() }
+        let share = safari.buttons.matching(NSPredicate(format: "label IN %@", ["Share", "共享", "分享"])).firstMatch
+        if !share.exists {
+            safari.buttons.matching(NSPredicate(format: "label IN %@", ["More", "更多"])).firstMatch.tap()
+        }
+        XCTAssertTrue(share.waitForExistence(timeout: 4))
+        share.tap()
+        openCapture(in: safari)
+        safari.buttons["capture.save"].tap()
+        XCTAssertTrue(safari.buttons["capture.save"].waitForNonExistence(timeout: 6))
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        XCTAssertTrue(app.staticTexts["Received 1"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Safari link verified"].exists)
+        app.buttons["Finish"].tap()
+    }
+
     func testLocalPreviewNavigatesRealTabsWithoutSignIn() {
         app.launchArguments.append("--dev-preview")
         app.launch()

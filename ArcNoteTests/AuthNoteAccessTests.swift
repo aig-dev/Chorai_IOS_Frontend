@@ -186,3 +186,48 @@ final class IsolatedAccountDeletionTests: XCTestCase {
         _ = try await NetworkManager.firstValue(auth.logoutCurrentSession())
     }
 }
+
+@MainActor
+final class IsolatedCaptureHandoffTests: XCTestCase {
+    func testPrivateSharedTextIsSyncedOnce() async throws {
+        struct Fixture: Decodable { let origin, phone, password, account_id: String }
+        guard let path = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_CAPTURE_FIXTURE"] else {
+            throw XCTSkip("Requires a disposable local owner")
+        }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        guard let url = APIEnvironment.normalizedBaseURL(from: fixture.origin),
+              url.host == "127.0.0.1", url.port != nil, fixture.account_id == "act_editor_owner",
+              APIConfiguration.baseURL == fixture.origin else { return XCTFail("Expected isolated origin") }
+        let auth = AuthManager.shared
+        auth.invalidateLocalSession()
+        defer { auth.invalidateLocalSession() }
+        _ = try await NetworkManager.firstValue(auth.login(identifier: fixture.phone, password: fixture.password))
+        guard auth.canEnterProduct, auth.currentUser?.id == fixture.account_id else {
+            return XCTFail("Expected the isolated owner")
+        }
+        let local = LocalNotesController.shared
+        await local.refreshAccess().value
+        let inbox = try XCTUnwrap(SharedCaptureInbox.appGroup())
+        let active = try await inbox.current()
+        let session = try XCTUnwrap(active)
+        var item = SharedCapture.received(text: "阅读原文", url: "https://example.org/essay?token=remove&chapter=2")
+        item.thought = "周五提案，开场用这段"
+        for _ in 0..<2 {
+            try await inbox.enqueue(item, for: session)
+            await local.refreshAccess().value
+            await local.library.synchronize(forceRetry: true)
+        }
+        let deadline = ContinuousClock.now + .seconds(20)
+        while local.library.notes.first(where: { $0.localID == item.id.uuidString })?.isSynchronized != true,
+              ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(80)) }
+        let note = try XCTUnwrap(local.library.notes.first { $0.localID == item.id.uuidString })
+        XCTAssertFalse(note.isPublic)
+        XCTAssertTrue(note.isSynchronized)
+        XCTAssertNotNil(note.serverAssetID)
+        XCTAssertEqual(note.body.content, item.plainText)
+        auth.invalidateLocalSession()
+        await local.refreshAccess().value
+        let cleared = try await inbox.current()
+        XCTAssertNil(cleared)
+    }
+}
