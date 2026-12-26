@@ -57,7 +57,8 @@ extension NoteLocalStore {
         note.baseSyncToken = remote.syncToken; note.desiredLifecycle = remote.lifecycle; note.confirmedLifecycle = remote.lifecycle
         note.editorAtmosphere = remote.editorAtmosphere
         note.acceptBackground(ref: remote.backgroundMediaRef, revision: remote.backgroundRevision)
-        note.isPinned = remote.isPinned
+        note.isPinned = remote.isPinned ?? note.isPinned
+        note.rate = remote.rate ?? note.rate
         note.remoteSnapshot = nil; note.syncIssue = nil; note.updatedAt = remote.updatedAt ?? note.updatedAt; note.generation += 1
     }
 

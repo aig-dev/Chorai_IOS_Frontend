@@ -6,6 +6,40 @@ import XCTest
 final class HomeCardProjectionTests: XCTestCase {
     private let scope = NoteStoreScope(actorID: "alice", environmentID: "local")
 
+    func testNoPreviewForUnreadableCleanCopiesAndNoLossOfOfflineWork() async {
+        let worker = HomeCardProjectionWorker()
+        var saved = Self.note(2)
+        saved.serverAssetID = "server"
+        saved.acknowledgedBodyRevision = saved.bodyRevision
+        _ = await worker.reset(notes: [saved], scope: scope, sortBy: nil, sortOrder: nil)
+        saved.syncIssue = "remote_unavailable"
+        let removed = await worker.update(changed: [saved], removed: [])
+        XCTAssertTrue(removed.isEmpty)
+        saved.syncIssue = "permission_denied"
+        let hidden = await worker.reset(notes: [saved], scope: scope, sortBy: nil, sortOrder: nil)
+        XCTAssertTrue(hidden.isEmpty)
+        saved.bodyRevision += 1
+        let retained = await worker.update(changed: [saved], removed: [])
+        XCTAssertEqual(retained.first?.content, saved.body.content)
+    }
+
+    func testBothRateDirectionsRespectPinsAndStableServerTies() async {
+        var notes = (0..<4).map(Self.note)
+        for i in notes.indices {
+            notes[i].serverAssetID = ["p", "z", "a", "b"][i]
+            notes[i].rate = [1, 3, 3, 5][i]
+        }
+        let worker = HomeCardProjectionWorker()
+        let down = await worker.reset(notes: notes, scope: scope, sortBy: "rate", sortOrder: "desc")
+        XCTAssertEqual(down.map(\.content), ["note-0", "note-3", "note-2", "note-1"])
+        XCTAssertEqual(down.map(\.rate), [1, 5, 3, 3])
+        let up = await worker.reset(notes: notes, scope: scope, sortBy: "rate", sortOrder: "asc")
+        XCTAssertEqual(up.map(\.content), ["note-0", "note-2", "note-1", "note-3"])
+        notes[3].rate = 2
+        let changed = await worker.update(changed: [notes[3]], removed: [])
+        XCTAssertEqual(changed.map(\.content), ["note-0", "note-3", "note-2", "note-1"])
+    }
+
     func testThousandNotesAndBatchChangesMatchFullSortOffMain() async throws {
         let probe = ProjectionThreadProbe()
         let worker = HomeCardProjectionWorker(probe: { probe.record() })

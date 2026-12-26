@@ -866,6 +866,18 @@ extension NetworkManager {
     }
 
     // MARK: 卡片相关API
+    func getOwnedLibraryPage(owner: String, session: UInt64, query: String, page: Int,
+                             sort: LibrarySortDescriptor) -> AnyPublisher<OwnedLibraryPage, NetworkError> {
+        request(
+            endpoint: APIEnvironment.cardsPath, method: .get,
+            parameters: ["page": page, "per_page": 100, "user_id": owner, "search": query,
+                         "sort_by": sort.field.apiName, "sort_order": sort.order.apiName],
+            encoding: URLEncoding.default, responseType: OwnedLibraryPage.self,
+            presentsError: false, suppressesPayloadLogging: true,
+            admission: { AuthManager.shared.cardReadSession == session && AuthManager.shared.currentUser?.id == owner }
+        )
+    }
+
     func getCards(page: Int = 1, perPage: Int = 20, tags: String? = nil, search: String? = nil, sortBy: String? = nil, sortOrder: String? = nil) -> AnyPublisher<UserCardsListResponse, NetworkError> {
         var parameters: Parameters = [
             "page": page,
@@ -878,7 +890,7 @@ extension NetworkManager {
         if let sortOrder = sortOrder { parameters["sort_order"] = sortOrder }
 
         return request(
-            endpoint: "/api/cards",
+            endpoint: APIEnvironment.cardsPath,
             method: .get,
             parameters: parameters,
             encoding: URLEncoding.default,

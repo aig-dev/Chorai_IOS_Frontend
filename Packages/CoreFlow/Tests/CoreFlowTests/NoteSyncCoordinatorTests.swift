@@ -656,6 +656,40 @@ final class NoteSyncCoordinatorTests: XCTestCase {
         try await store.close()
     }
 
+    func testManifestRepairsPinAndRateWithoutEditingOrDownloadingBody() async throws {
+        let store = try await open()
+        let service = NoteSyncTestTransport(scope: scope)
+        let original = NoteSyncTestTransport.snapshot("remote", token: "v1", text: "my draft")
+        let cached = try unwrap(try await store.applyRemote(original, localID: nil, expectedGeneration: nil))
+        let coordinator = try NoteSyncCoordinator(store: store, service: service)
+        await coordinator.resume()
+        for pinned in [true, false] {
+            let bytes = Data(#"{"protocol_version":3,"complete":true,"notes":[{"asset_id":"remote","sync_token":"v1","lifecycle":"active","is_pinned":\#(pinned),"rate":5}]}"#.utf8)
+            await service.overrideManifest(try JSONDecoder().decode(NoteSyncManifest.self, from: bytes))
+            await coordinator.synchronize()
+            let refreshed = try unwrap(try await store.note(localID: cached.localID))
+            XCTAssertEqual(refreshed.isPinned, pinned)
+            XCTAssertEqual(refreshed.rate, 5)
+            XCTAssertEqual(refreshed.updatedAt, cached.updatedAt)
+            XCTAssertEqual(refreshed.bodyRevision, cached.bodyRevision)
+            XCTAssertEqual(refreshed.body, cached.body)
+            XCTAssertTrue(refreshed.isSynchronized)
+            await coordinator.synchronize()
+            let repeated = try await store.note(localID: cached.localID)
+            XCTAssertEqual(repeated, refreshed)
+        }
+        let details = await service.detailIDs
+        XCTAssertTrue(details.isEmpty)
+        let previous = try unwrap(try await store.note(localID: cached.localID))
+        let edited = try await store.saveBody(localID: cached.localID, body: body("still typing"))
+        try await store.applyLibraryMetadata(initial: [previous], entries: [
+            "remote": .init(assetID: "remote", syncToken: "v1", lifecycle: .active, isPinned: true, rate: 1)
+        ])
+        let retained = try await store.note(localID: cached.localID)
+        XCTAssertEqual(retained, edited)
+        try await store.close()
+    }
+
     func testManifestPullUsesGenerationFenceAndDownloadsOnlyChangedNotes() async throws {
         let store = try await open(); let service = NoteSyncTestTransport(scope: scope)
         let original = NoteSyncTestTransport.snapshot("remote", token: "base", text: "old")

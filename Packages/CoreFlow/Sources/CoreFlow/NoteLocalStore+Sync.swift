@@ -69,6 +69,32 @@ extension NoteLocalStore {
         }
     }
 
+    /// Presentation changes do not create document versions. A concurrent local edit or
+    /// pin action invalidates the original generation even if the content token matches.
+    func applyLibraryMetadata(initial: [OfflineNote], entries: [String: NoteSyncManifest.Entry]) async throws {
+        let changes = initial.compactMap { note -> (String, Int64, NoteSyncManifest.Entry)? in
+            guard note.isSynchronized, let id = note.serverAssetID, let entry = entries[id],
+                  note.baseSyncToken == entry.syncToken, note.confirmedLifecycle == entry.lifecycle,
+                  (entry.isPinned != nil && entry.isPinned != note.isPinned)
+                    || (entry.rate != nil && entry.rate != note.rate) else { return nil }
+            return (note.localID, note.generation, entry)
+        }
+        guard !changes.isEmpty else { return }
+        let scope = scope
+        try await transaction { context in
+            for (localID, generation, entry) in changes {
+                guard let row = try Self.row(localID: localID, in: context) else { continue }
+                var note = try Self.decode(row, scope: scope)
+                guard note.generation == generation, note.serverAssetID == entry.assetID,
+                      note.baseSyncToken == entry.syncToken, note.isSynchronized else { continue }
+                note.isPinned = entry.isPinned ?? note.isPinned
+                note.rate = entry.rate ?? note.rate
+                note.generation += 1
+                try Self.write(note, scope: scope, in: context)
+            }
+        }
+    }
+
     /// Backfill may race a manual open or an edit. Only insert bodies still missing in this transaction.
     func insertMissingPage(_ snapshots: [NoteRemoteSnapshot]) async throws -> [OfflineNote] {
         let scope = scope
@@ -123,7 +149,8 @@ extension NoteLocalStore {
         note.isPublic = snapshot.isPublic
         note.editorAtmosphere = snapshot.editorAtmosphere
         note.acceptBackground(ref: snapshot.backgroundMediaRef, revision: snapshot.backgroundRevision)
-        note.isPinned = snapshot.isPinned
+        note.isPinned = snapshot.isPinned ?? note.isPinned
+        note.rate = snapshot.rate ?? note.rate
         note.updatedAt = snapshot.updatedAt ?? note.updatedAt
         note.remoteSnapshot = nil
         note.syncIssue = nil

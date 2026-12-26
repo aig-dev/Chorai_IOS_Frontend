@@ -108,12 +108,13 @@ public struct NoteRemoteSnapshot: Codable, Equatable, Sendable {
     public let backgroundMediaRef: String?
     public let backgroundRevision: Int64?
     public let isPinned: Bool?
+    public let rate: Int?
     public let createdAt: Date?
     public let updatedAt: Date?
 
     public init(
         assetID: String, syncToken: String, body: OfflineNoteBody, lifecycle: NoteLifecycle,
-        isPublic: Bool, editorAtmosphere: String = "none", backgroundMediaRef: String? = nil, backgroundRevision: Int64? = nil, isPinned: Bool? = nil,
+        isPublic: Bool, editorAtmosphere: String = "none", backgroundMediaRef: String? = nil, backgroundRevision: Int64? = nil, isPinned: Bool? = nil, rate: Int? = nil,
         createdAt: Date? = nil, updatedAt: Date? = nil
     ) {
         self.assetID = assetID
@@ -125,6 +126,7 @@ public struct NoteRemoteSnapshot: Codable, Equatable, Sendable {
         self.backgroundMediaRef = backgroundMediaRef
         self.backgroundRevision = backgroundRevision
         self.isPinned = isPinned
+        self.rate = rate
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -168,6 +170,7 @@ public struct OfflineNote: Codable, Equatable, Identifiable, Sendable {
         return true
     }
     public internal(set) var isPinned: Bool?
+    public internal(set) var rate: Int?
     public let createdAt: Date
     public internal(set) var updatedAt: Date
 

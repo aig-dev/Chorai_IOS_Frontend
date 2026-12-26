@@ -1,6 +1,12 @@
 import Foundation
 
 // MARK: 用户所有卡片响应模型
+struct OwnedLibraryPage: Codable, Sendable {
+    let success: Bool
+    let data: [UserAllCard]
+    let meta: PaginationMeta
+}
+
 struct UserAllCardsResponse: Codable {
     let success: Bool
     let message: String?

@@ -5,10 +5,14 @@ public struct NoteSyncManifest: Codable, Equatable, Sendable {
         public let assetID: String
         public let syncToken: String
         public let lifecycle: NoteLifecycle
-        public init(assetID: String, syncToken: String, lifecycle: NoteLifecycle) {
+        public let isPinned: Bool?
+        public let rate: Int?
+        public init(assetID: String, syncToken: String, lifecycle: NoteLifecycle, isPinned: Bool? = nil, rate: Int? = nil) {
+            self.isPinned = isPinned
+            self.rate = rate
             self.assetID = assetID; self.syncToken = syncToken; self.lifecycle = lifecycle
         }
-        enum CodingKeys: String, CodingKey { case assetID = "asset_id", syncToken = "sync_token", lifecycle }
+        enum CodingKeys: String, CodingKey { case assetID = "asset_id", syncToken = "sync_token", lifecycle, isPinned = "is_pinned", rate }
     }
     public let protocolVersion: Int
     public let complete: Bool

@@ -35,26 +35,33 @@ final class LibrarySearchManager: ObservableObject {
     private var rawResults: [LibrarySearchCard] = []
     private var requestCancellable: AnyCancellable?
     private var request = LibrarySearchRequest()
-    private let searchRequest: SearchRequest
+    private let searchRequest: SearchRequest?
+    private struct OwnedQuery {
+        let id: UUID
+        let query: String
+        let session: UInt64
+        let owner: String
+        let sort: LibrarySortOption
+    }
+    private var owned: OwnedQuery?
+    private var nextPage: Int?
+    @Published private(set) var matchCount: Int?
+    var total: Int { matchCount ?? results.count }
     private static let preparationQueue = DispatchQueue(label: "chorai.library-search.prepare", qos: .userInitiated)
 
     init(searchRequest: SearchRequest? = nil) {
-        self.searchRequest = searchRequest ?? { query, scope in
-            NetworkManager.shared.getUserAllCards(
+        self.searchRequest = searchRequest
+    }
+
+    private func searchSelection(_ query: String, _ scope: LibrarySearchScope) -> AnyPublisher<[UserAllCard], NetworkError> {
+        if let searchRequest { return searchRequest(query, scope) }
+        return NetworkManager.shared.getUserAllCards(
                 searchType: scope.apiSearchType,
                 search: query,
                 limit: 200
             )
-            .map { response in
-                switch scope {
-                case .notes:
-                    response.data.ownCards
-                case .collect:
-                    response.data.favoritedCards
-                }
-            }
+            .map { $0.data.favoritedCards }
             .eraseToAnyPublisher()
-        }
     }
 
     func search(
@@ -62,15 +69,20 @@ final class LibrarySearchManager: ObservableObject {
         scope: LibrarySearchScope,
         sort: LibrarySortOption
     ) {
-        requestCancellable?.cancel()
-
+        clear()
         let requestID = request.begin(sort: sort)
-        rawResults = []
-        results = []
-        error = nil
+        if scope == .notes && searchRequest == nil {
+            guard let session = AuthManager.shared.cardReadSession, let owner = AuthManager.shared.currentUser?.id else {
+                error = .unauthorized
+                return
+            }
+            let submitted = OwnedQuery(id: requestID, query: query, session: session, owner: owner, sort: sort)
+            owned = submitted
+            load(submitted, page: 1)
+            return
+        }
         isLoading = true
-
-        requestCancellable = searchRequest(query, scope)
+        requestCancellable = searchSelection(query, scope)
         .receive(on: Self.preparationQueue)
         .map { @Sendable cards in
             let parseDate = LibrarySearchSortKey.makeDateParser()
@@ -100,7 +112,58 @@ final class LibrarySearchManager: ObservableObject {
         )
     }
 
+    func loadMore(ifLast id: String) {
+        guard !isLoading, results.last?.id == id, let owned, let nextPage else { return }
+        load(owned, page: nextPage)
+    }
+
+    private func load(_ submitted: OwnedQuery, page: Int) {
+        isLoading = true
+        nextPage = nil
+        requestCancellable = NetworkManager.shared.getOwnedLibraryPage(
+            owner: submitted.owner, session: submitted.session, query: submitted.query,
+            page: page, sort: submitted.sort.descriptor
+        )
+        .receive(on: Self.preparationQueue)
+        .map { @Sendable response in
+            let parseDate = LibrarySearchSortKey.makeDateParser()
+            return (response.success, response.meta, response.data.map { LibrarySearchCard(source: $0, parseDate: parseDate) })
+        }
+        .receive(on: DispatchQueue.main)
+        .sink(receiveCompletion: { [weak self] completion in
+            guard let self, self.owned?.id == submitted.id else { return }
+            self.isLoading = false
+            if case let .failure(error) = completion {
+                self.clear()
+                self.error = error
+            }
+        }, receiveValue: { [weak self] success, meta, cards in
+            guard let self, self.owned?.id == submitted.id else { return }
+            guard AuthManager.shared.cardReadSession == submitted.session,
+                  AuthManager.shared.currentUser?.id == submitted.owner else { self.clear(); return }
+            guard success, meta.page == page, (1...100).contains(meta.perPage),
+                  cards.count <= meta.perPage, meta.total >= cards.count,
+                  cards.allSatisfy({ $0.source.ownerActorId == submitted.owner && $0.source.isOwner != false }) else {
+                self.clear()
+                self.error = .decodingError
+                return
+            }
+            // Keep the server's global ordering (including pins) across page boundaries.
+            var seen = Set(self.results.map(\.id))
+            let fresh = cards.filter { seen.insert($0.id).inserted }
+            if !fresh.isEmpty && page <= (meta.total - 1) / meta.perPage {
+                self.nextPage = page + 1
+            }
+            self.matchCount = meta.total
+            self.results.append(contentsOf: fresh)
+        })
+    }
+
     func applySort(_ sort: LibrarySortOption) {
+        if let owned {
+            if sort != owned.sort { search(query: owned.query, scope: .notes, sort: sort) }
+            return
+        }
         request.selectSort(sort)
         let descriptor = sort.descriptor
         results = rawResults.sorted { lhs, rhs in
@@ -112,6 +175,9 @@ final class LibrarySearchManager: ObservableObject {
         requestCancellable?.cancel()
         requestCancellable = nil
         request.clear()
+        owned = nil
+        nextPage = nil
+        matchCount = nil
         rawResults = []
         results = []
         error = nil
@@ -120,6 +186,10 @@ final class LibrarySearchManager: ObservableObject {
 
     func remove(cardID: String) {
         rawResults.removeAll { $0.id == cardID }
+        if let owned {
+            search(query: owned.query, scope: .notes, sort: owned.sort)
+            return
+        }
         results.removeAll { $0.id == cardID }
     }
 }
@@ -150,6 +220,7 @@ struct LibrarySearchResultsView: View {
                 } else {
                     ForEach(manager.results) { result in
                         resultCard(result)
+                            .onAppear { manager.loadMore(ifLast: result.id) }
                     }
                 }
             }
@@ -178,7 +249,7 @@ struct LibrarySearchResultsView: View {
     }
 
     private var resultCountLabel: String {
-        manager.results.count == 1 ? "1 result" : "\(manager.results.count) results"
+        manager.total == 1 ? "1 result" : "\(manager.total) results"
     }
 
     private var loadingState: some View {

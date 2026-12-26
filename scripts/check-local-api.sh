@@ -11,16 +11,23 @@ origin=$3
   exit 2
 }
 build=${IOS_DERIVED_DATA:-"$dir/build"}
-if [[ "$part" == notes ]]; then
+if [[ "$part" == notes || "$part" == draft || "$part" == resolve ]]; then
   export CHORAI_M1_SESSION_FILE="$dir/session.json" CHORAI_M2_SESSION_FILE="$dir/session.json"
   export CHORAI_M2_IMAGE_FILE="$dir/sample.png"
   export TMPDIR="$dir/"
-  log="$dir/sync.log"
+  log="$dir/$part.log"
+  expected=6
+  filter='NoteSync(M2)?LiveAPITests.*testLive'
+  if [[ "$part" != notes ]]; then
+    export CHORAI_CONFLICT_STEP="$part"
+    expected=1
+    filter='NoteSyncLiveAPITests.testCrossDeviceConflict'
+  fi
   result=0
   swift test --package-path Packages/CoreFlow --scratch-path "$build/core" -j 4 \
-    --filter 'NoteSync(M2)?LiveAPITests' >"$log" 2>&1 || result=$?
+    --filter "$filter" >"$log" 2>&1 || result=$?
   grep -E '^(Test Case .* (failed|passed|skipped)|[[:space:]]*Executed [[:digit:]]+ tests)' "$log" || true
-  [[ $result == 0 ]] && grep -q 'Executed 6 tests, with 0 failures' "$log" || {
+  [[ $result == 0 ]] && grep -Eq "Executed $expected tests?, with 0 failures" "$log" || {
     grep -E -o '([A-Za-z0-9_]+[.]swift:[0-9]+|loopback HTTP failure [A-Z]+|[0-9]{3} (notReady|unauthorized|unsupportedDocument))' "$log" | head -20 || true
     exit 1
   }
@@ -33,6 +40,11 @@ case "$part" in
     export TEST_RUNNER_CHORAI_UI_TEST_SIGNUP_FIXTURE="$dir/signup.json"
     suite=IsolatedAccountDeletionTests
     expected=2
+    ;;
+  library)
+    export TEST_RUNNER_CHORAI_UI_TEST_LIBRARY_FIXTURE="$dir/library.json"
+    suite=IsolatedLibraryHandoffTests
+    expected=1
     ;;
   capture)
     export TEST_RUNNER_CHORAI_UI_TEST_CAPTURE_FIXTURE="$dir/inbox.json"

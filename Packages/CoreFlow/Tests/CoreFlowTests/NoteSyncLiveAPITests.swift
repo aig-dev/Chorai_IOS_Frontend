@@ -7,7 +7,7 @@ import XCTest
 final class NoteSyncLiveAPITests: XCTestCase {
     private func unwrap<T>(_ value: T?) throws -> T { try XCTUnwrap(value) }
 
-    private func fixture() async throws -> (NoteLocalStore, M1LiveTransport) {
+    private func fixture(root: URL? = nil) async throws -> (NoteLocalStore, M1LiveTransport) {
         guard let path = ProcessInfo.processInfo.environment["CHORAI_M1_SESSION_FILE"] else {
             throw XCTSkip("Local M1 API session was not supplied")
         }
@@ -21,7 +21,58 @@ final class NoteSyncLiveAPITests: XCTestCase {
         guard let host = URL(string: endpoint)?.host, ["127.0.0.1", "localhost"].contains(host) else { throw XCTSkip("Live API fixture must be loopback") }
         let scope = NoteStoreScope(actorID: actor, environmentID: endpoint)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("chorai-m1-20261105/live-client-tests").appendingPathComponent(UUID().uuidString)
-        return (try await NoteLocalStore.open(rootURL: directory, scope: scope), M1LiveTransport(scope: scope, token: token))
+        return (try await NoteLocalStore.open(rootURL: root ?? directory, scope: scope), M1LiveTransport(scope: scope, token: token))
+    }
+
+    func testCrossDeviceConflict() async throws {
+        guard let step = ProcessInfo.processInfo.environment["CHORAI_CONFLICT_STEP"],
+              let session = ProcessInfo.processInfo.environment["CHORAI_M1_SESSION_FILE"],
+              ["draft", "resolve"].contains(step) else { throw XCTSkip("Requires Web handoff") }
+        struct Baseline: Decodable { let id, a, second, b: String }
+        let dir = URL(fileURLWithPath: session).deletingLastPathComponent()
+        let root = dir.appendingPathComponent("offline")
+        let base = try JSONDecoder().decode(Baseline.self, from: Data(contentsOf: dir.appendingPathComponent("simultaneous.json")))
+        let (store, service) = try await fixture(root: root)
+        let sync = try NoteSyncCoordinator(store: store, service: service)
+        if step == "draft" {
+            for (id, token) in [(base.id, base.a), (base.second, base.b)] {
+                let snapshot = try await service.detail(assetID: id)
+                XCTAssertEqual(token, snapshot.syncToken)
+                _ = try await store.applyRemote(snapshot, localID: nil, expectedGeneration: nil)
+            }
+            let b = try unwrap(try await store.note(serverAssetID: base.second))
+            _ = try await store.saveBody(localID: b.localID, body: .init(content: "Mobile winner"))
+            await sync.resume()
+            await sync.synchronize(forceRetry: true)
+            await sync.suspend()
+            let a = try unwrap(try await store.note(serverAssetID: base.id))
+            _ = try await store.saveBody(localID: a.localID, body: .init(content: "Late mobile draft"))
+            try await store.close()
+            return
+        }
+        let saved = try unwrap(try await store.note(serverAssetID: base.id))
+        XCTAssertEqual(saved.body.content, "Late mobile draft")
+        XCTAssertEqual(saved.baseSyncToken, base.a)
+        await sync.resume()
+        await sync.synchronize(forceRetry: true)
+        await sync.suspend()
+        try await store.close()
+        let reopened = try await NoteLocalStore.open(rootURL: root, scope: service.scope)
+        let both = try unwrap(try await reopened.note(serverAssetID: base.id))
+        XCTAssertEqual(both.syncIssue, "conflict")
+        XCTAssertEqual(both.body.content, "Late mobile draft")
+        XCTAssertEqual(both.remoteSnapshot?.body.content.trimmingCharacters(in: .whitespacesAndNewlines), "Web winner")
+        let retry = try NoteSyncCoordinator(store: reopened, service: service)
+        await retry.resume()
+        let copy = try await retry.saveLocalAsNewNote(localID: both.localID)
+        await retry.synchronize(forceRetry: true)
+        await retry.synchronize(forceRetry: true)
+        await retry.suspend()
+        let retained = try unwrap(try await reopened.note(localID: copy.localID))
+        XCTAssertTrue(retained.isSynchronized)
+        XCTAssertFalse(retained.isPublic)
+        XCTAssertNotEqual(retained.serverAssetID, base.id)
+        try await reopened.close()
     }
 
     func testLiveCommittedResponseLossReopensAndReplaysOneVersion() async throws {

@@ -774,6 +774,13 @@ struct HomeView: View {
         }
         .onChange(of: refreshID) { _ in
             loadUserCards()
+            retryLibrarySearch()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            retryLibrarySearch()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .cardReadSessionDidChange)) { _ in
+            if librarySearchSession.isActive { exitLibrarySearch() }
         }
         .onChange(of: committedCardID) { cardID in
             presentCommittedCardIfNeeded(cardID)

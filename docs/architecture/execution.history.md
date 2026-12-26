@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-12-26 — Library across devices
+
+Checked 205 owned notes in server order through the Web and simulator search paths. Replaced the 200-note selector for owned search only. Applied same-token metadata without touching content or edit times. Tested concurrent saves in both orders and restart recovery using separate Web and CoreFlow processes.
+
 ## 2026-12-21 — Release destinations and admission
 
 The default Release build previously left its admission string empty. The client still required an invitation but the package could not prove the selected mode. Both configurations now declare private beta. Removed obsolete hosts from the policy preview and the API example and removed full URL logging. The sample remains outside active navigation.

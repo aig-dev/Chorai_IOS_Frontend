@@ -16,13 +16,14 @@ public enum NoteSyncHTTP {
         let backgroundMediaRef: String?
         let backgroundRevision: Int64?
         let isPinned: Bool?
+        let rate: Int?
         let createdAt: String?
         let updatedAt: String?
         enum CodingKeys: String, CodingKey {
             case id, title, content, tags, lifecycle
             case ownerActorID = "owner_actor_id", syncToken = "sync_token", contentJSON = "content_json"
             case isPublic = "is_public", editorAtmosphere = "editor_atmosphere", backgroundMediaRef = "background_media_ref", backgroundRevision = "background_revision"
-            case isPinned = "is_pinned"
+            case isPinned = "is_pinned", rate
             case createdAt = "created_at", updatedAt = "updated_at"
         }
     }
@@ -47,7 +48,7 @@ public enum NoteSyncHTTP {
         }
         return NoteRemoteSnapshot(assetID: card.id, syncToken: card.syncToken,
             body: OfflineNoteBody(title: card.title, content: card.content, contentJSON: card.contentJSON, tags: card.tags),
-            lifecycle: card.lifecycle, isPublic: card.isPublic, editorAtmosphere: card.editorAtmosphere ?? "none", backgroundMediaRef: card.backgroundMediaRef, backgroundRevision: card.backgroundRevision, isPinned: card.isPinned,
+            lifecycle: card.lifecycle, isPublic: card.isPublic, editorAtmosphere: card.editorAtmosphere ?? "none", backgroundMediaRef: card.backgroundMediaRef, backgroundRevision: card.backgroundRevision, isPinned: card.isPinned, rate: card.rate,
             createdAt: try timestamp(card.createdAt), updatedAt: try timestamp(card.updatedAt))
     }
 

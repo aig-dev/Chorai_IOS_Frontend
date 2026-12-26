@@ -149,6 +149,12 @@ CardPreviewValue(input: card.previewInput(snapshotID: snapshotID)) { value in
 
 Production views use the shared reader. Explicit DEBUG visual-fixture roots inject an isolated reader/cache; this does not grant anonymous product access.
 
+### Library search and sorting
+
+Owned search uses the same authenticated pages as Web. Opening the final visible result requests the next page. Changing sort restarts the query. Retire both previews and queued results on session change. Foreground refresh uses the last submitted text. The selection sheet and collection search retain their own limits.
+
+The manifest carries optional pin and rate values independent of body versions. Only a synchronized record with a matching generation, asset, lifecycle and token accepts a change. A confirmed loss of access hides a clean cached preview. Retain unsent edits for the existing recovery path. Sort pins first and use the server asset ID for ties between synchronized notes.
+
 ### Library Pin and Unpin
 
 The owned-card action service resolves a Library row to its synchronized server asset before sending a Pin or Unpin request. A remote-only card uses its canonical ID directly. The local notes owner checks the actor, API origin, session generation and row mapping before dispatch and after the response. A matching server ID and requested pin state authorize the local metadata update. The action store receives the original row ID so the same menu offers the next action.

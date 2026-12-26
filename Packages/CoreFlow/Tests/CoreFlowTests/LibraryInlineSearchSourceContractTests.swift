@@ -64,7 +64,10 @@ final class LibraryInlineSearchSourceContractTests: XCTestCase {
         XCTAssertTrue(search.contains("final class LibrarySearchManager"))
         XCTAssertTrue(search.contains("getUserAllCards("))
         XCTAssertTrue(search.contains("searchType: scope.apiSearchType"))
-        XCTAssertTrue(search.contains("limit: 200"))
+        XCTAssertTrue(search.contains("limit: 200"), "The collection selector keeps its existing bound")
+        XCTAssertTrue(search.contains("getOwnedLibraryPage("))
+        XCTAssertTrue(search.contains("loadMore(ifLast: result.id)"))
+        XCTAssertTrue(home.contains(".cardReadSessionDidChange"))
         XCTAssertTrue(search.contains("let sort = self.request.sort(for: requestID)"))
     }
 
@@ -126,7 +129,7 @@ final class LibraryInlineSearchSourceContractTests: XCTestCase {
 
         XCTAssertTrue(
             search.contains(
-                "manager.results.count == 1 ? \"1 result\" : \"\\(manager.results.count) results\""
+                "manager.total == 1 ? \"1 result\" : \"\\(manager.total) results\""
             )
         )
     }

@@ -98,7 +98,7 @@ public actor NoteLocalStore {
                   let lifecycle = note.confirmedLifecycle else { throw NoteLocalStoreError.staleGeneration }
             note.remoteSnapshot = NoteRemoteSnapshot(assetID: assetID, syncToken: token, body: note.body,
                 lifecycle: lifecycle, isPublic: note.isPublic, editorAtmosphere: note.editorAtmosphere,
-                backgroundMediaRef: note.backgroundMediaRef, isPinned: note.isPinned,
+                backgroundMediaRef: note.backgroundMediaRef, isPinned: note.isPinned, rate: note.rate,
                 createdAt: note.createdAt, updatedAt: note.updatedAt)
             note.syncIssue = "conflict"
         }

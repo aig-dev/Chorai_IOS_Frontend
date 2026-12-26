@@ -287,3 +287,65 @@ final class VoicePCMTests: XCTestCase {
         XCTAssertEqual(Double(frames), 20480.0 / 3.0, accuracy: 4.0)
     }
 }
+
+@MainActor
+final class IsolatedLibraryHandoffTests: XCTestCase {
+    func testOwnedSearchMatchesAllWebPagesAndClearsAfterSessionLoss() async throws {
+        struct Fixture: Decodable { let origin, phone, password, account_id, asset_id: String }
+        struct Web: Decodable { let ids: [String] }
+        guard let path = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_LIBRARY_FIXTURE"] else {
+            throw XCTSkip("Requires a disposable local library")
+        }
+        let file = URL(fileURLWithPath: path)
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file))
+        let expected = try JSONDecoder().decode(Web.self, from: Data(contentsOf:
+            file.deletingLastPathComponent().appendingPathComponent("library-web.json")))
+        guard let url = APIEnvironment.normalizedBaseURL(from: fixture.origin),
+              url.host == "127.0.0.1", url.port != nil, fixture.account_id == "act_editor_owner",
+              APIConfiguration.baseURL == fixture.origin else { return XCTFail("Expected isolated origin") }
+        let auth = AuthManager.shared
+        auth.invalidateLocalSession()
+        defer { auth.invalidateLocalSession() }
+        _ = try await NetworkManager.firstValue(auth.login(identifier: fixture.phone, password: fixture.password))
+        guard auth.canEnterProduct, auth.currentUser?.id == fixture.account_id else {
+            return XCTFail("Expected the isolated owner")
+        }
+        let manager = LibrarySearchManager()
+        func finish() async throws {
+            let deadline = ContinuousClock.now + .seconds(15)
+            while manager.isLoading && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertFalse(manager.isLoading)
+            if manager.error != nil { XCTFail("Owned search failed") }
+        }
+        manager.search(query: "双端核验", scope: .notes, sort: .latestEdited)
+        try await finish()
+        XCTAssertEqual(manager.total, 205)
+        for count in [100, 200] {
+            XCTAssertEqual(manager.results.count, count)
+            let last = try XCTUnwrap(manager.results.last?.id)
+            manager.loadMore(ifLast: last)
+            manager.loadMore(ifLast: last)
+            try await finish()
+        }
+        XCTAssertEqual(manager.results.map(\.id), expected.ids)
+        XCTAssertEqual(manager.results.first?.card.isPinned, true)
+        XCTAssertEqual(manager.results.first?.card.rate, 5)
+        manager.applySort(.rarityLowHigh)
+        try await finish()
+        XCTAssertEqual(manager.results.first?.id, fixture.asset_id)
+        manager.search(query: "双端核验", scope: .notes, sort: .latestEdited)
+        manager.search(query: "hidden.example", scope: .notes, sort: .latestEdited)
+        try await finish()
+        XCTAssertEqual(manager.results.map(\.id), [fixture.asset_id])
+        for term in ["双端核验%", "双端核验_"] {
+            manager.search(query: term, scope: .notes, sort: .latestEdited)
+            try await finish()
+            XCTAssertTrue(manager.results.isEmpty)
+        }
+        manager.search(query: "双端核验", scope: .notes, sort: .latestEdited)
+        _ = try await NetworkManager.firstValue(auth.logoutCurrentSession())
+        manager.search(query: "双端核验", scope: .notes, sort: .latestEdited)
+        XCTAssertTrue(manager.results.isEmpty)
+        XCTAssertNotNil(manager.error)
+    }
+}

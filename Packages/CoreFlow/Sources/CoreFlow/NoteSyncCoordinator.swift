@@ -120,6 +120,7 @@ public actor NoteSyncCoordinator {
             guard manifest.isReady else { throw NoteSyncFailure.notReady }
             protocolVersion = manifest.protocolVersion
             let entries = Dictionary(uniqueKeysWithValues: manifest.notes.map { ($0.assetID, $0) })
+            try await store.applyLibraryMetadata(initial: initial, entries: entries)
             for note in initial {
                 guard valid(session) else { return }
                 if note.isSynchronized || note.pendingPurge != nil { continue }
