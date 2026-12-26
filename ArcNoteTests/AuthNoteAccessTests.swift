@@ -124,7 +124,54 @@ final class IsolatedAccountDeletionTests: XCTestCase {
         guard auth.canEnterProduct, auth.currentUser?.email == fixture.email else {
             return XCTFail("New account lacks private beta access")
         }
+        // Capture must work before any device token is registered, including after declining AI.
+        let scope = try XCTUnwrap(auth.currentNoteScope)
+        struct Denied: DeviceAlertSystem {
+            func authorized(prompt: Bool) async throws -> Bool { false }
+            func register() { XCTFail("Denied permission cannot register a device") }
+            func stop() {}
+        }
+        let suite = "first-note." + UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let alerts = DeviceAlerts(system: Denied(), preferences: preferences)
         let client = try XCTUnwrap(NetworkManager.shared.deviceAlertClient())
+        await alerts.activate(owner: scope.actorID, generation: auth.sessionGeneration, client: client)
+        await alerts.setEnabled(true)
+        XCTAssertEqual(alerts.phase, .denied)
+        let service = NetworkNoteSyncService(scope: scope)
+        let initial = try await service.manifest()
+        XCTAssertTrue(initial.complete && initial.notes.isEmpty)
+        let consent = AIConsentFlow()
+        await consent.refresh()
+        await consent.choose(false)
+        XCTAssertNil(consent.error)
+        XCTAssertEqual(consent.choice?.allowsProcessing, false)
+        XCTAssertEqual(consent.choice?.state.revision, 0)
+        XCTAssertEqual(consent.choice?.state.enabled, false)
+        XCTAssertTrue(try XCTUnwrap(consent.choice?.state.decision_id).hasPrefix("aic_"))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = try await NoteLocalStore.open(rootURL: root, scope: scope)
+        let body = OfflineNoteBody(content: "My first private thought")
+        let draft = try await local.create(body: body)
+        let sync = try NoteSyncCoordinator(store: local, service: service)
+        await sync.resume()
+        await sync.synchronize(forceRetry: true)
+        let saved = try await local.note(localID: draft.localID)
+        XCTAssertEqual(saved?.isSynchronized, true)
+        XCTAssertEqual(saved?.isPublic, false)
+        await sync.suspend()
+        try await local.close()
+        let remote = try await service.detail(assetID: XCTUnwrap(saved?.serverAssetID))
+        XCTAssertEqual(remote.body.content.trimmingCharacters(in: .whitespacesAndNewlines), body.content)
+        let reopened = try await NoteLocalStore.open(rootURL: root, scope: scope)
+        let restored = try await reopened.note(localID: draft.localID)
+        XCTAssertEqual(restored?.body.content.trimmingCharacters(in: .whitespacesAndNewlines), body.content)
+        try await reopened.close()
+        XCTAssertEqual(ChoraiWebDestination.report.absoluteString, "https://chorai.app/report")
+
+        await alerts.deactivate()
         let first = try await client.register(deviceToken: String(repeating: "01", count: 32))
         let repeated = try await client.register(deviceToken: String(repeating: "01", count: 32))
         XCTAssertTrue(first == repeated)
@@ -347,5 +394,105 @@ final class IsolatedLibraryHandoffTests: XCTestCase {
         manager.search(query: "双端核验", scope: .notes, sort: .latestEdited)
         XCTAssertTrue(manager.results.isEmpty)
         XCTAssertNotNil(manager.error)
+    }
+}
+
+@MainActor
+final class ConnectedAppsTests: XCTestCase {
+    func testPermissionsDistinguishPausedFeaturesAndIgnoreUnknownScopes() throws {
+        let app = try JSONDecoder().decode(ConnectedApp.self, from: Data(
+            #"{"id":"id","name":"Desk","scope":"notes:create notes:read:selected-extra","read_enabled":true}"#.utf8))
+        XCTAssertTrue(app.canCreate)
+        XCTAssertFalse(app.selectedRead)
+        XCTAssertFalse(ConnectedAppsPage(enabled: false, apps: []).visible)
+        XCTAssertTrue(ConnectedAppsPage(enabled: false, apps: [app]).visible)
+        XCTAssertEqual(app.permissions(enabled: false), ["Creation paused"])
+        XCTAssertEqual(app.permissions(enabled: true), ["Create private notes"])
+    }
+
+    func testWithdrawalFailureKeepsScopeButVerificationFailureHidesOldLabels() async {
+        let session = AppGrantSession(actorID: "owner", generation: 1)
+        let grant = ConnectedApp(id: UUID().uuidString, name: "Desk", scope: "notes:read:selected",
+                                 read_enabled: false, selected_notes: [.init(note_id: "first", label: "Private")])
+        XCTAssertEqual(grant.permissions(enabled: true), ["Reading paused"])
+        var writes = 0
+        let store = ConnectedAppsStore(session: { session }, list: { _ in
+            if writes == 2 { throw NetworkError.noData }
+            return ConnectedAppsPage(enabled: true, apps: [grant])
+        }, change: { _, _, _ in
+            writes += 1
+            if writes == 1 { throw NetworkError.noData }
+        })
+        await store.load()
+        await store.change(grant, noteID: "not-selected")
+        XCTAssertEqual(writes, 0)
+        await store.change(grant, noteID: "first")
+        XCTAssertNotNil(store.failure)
+        XCTAssertEqual(store.page?.apps.first?.name, "Desk")
+        await store.change(grant)
+        XCTAssertEqual(writes, 2)
+        XCTAssertNil(store.page)
+        XCTAssertNotNil(store.failure)
+    }
+
+    func testRetiredAccountCannotPublishNamesOrRevokeReplacement() async {
+        let grant = ConnectedApp(id: UUID().uuidString, name: "Desk", scope: "notes:create",
+                                 read_enabled: nil, selected_notes: nil)
+        var session: AppGrantSession? = AppGrantSession(actorID: "owner", generation: 2)
+        let other = AppGrantSession(actorID: "other", generation: 3)
+        let store = ConnectedAppsStore(session: { session }, list: { _ in
+            session = other
+            return ConnectedAppsPage(enabled: true, apps: [grant])
+        }, change: { _, _, _ in XCTFail("Previous session issued a mutation") })
+        await store.load()
+        XCTAssertNil(store.page)
+        await store.change(grant)
+        XCTAssertNil(store.failure)
+    }
+}
+
+@MainActor
+final class IsolatedConnectedAppsTests: XCTestCase {
+    func testWithdrawOnPhoneAndChangeAccount() async throws {
+        struct Fixture: Decodable { let origin, password, remove, keep: String }
+        guard let path = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_APPS_FIXTURE"] else {
+            throw XCTSkip("Requires the loopback MCP fixture")
+        }
+        let f = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        guard let url = APIEnvironment.normalizedBaseURL(from: f.origin), url.host == "127.0.0.1",
+              url.port != nil, APIConfiguration.baseURL == f.origin else {
+            return XCTFail("Expected isolated MCP origin")
+        }
+        let auth = AuthManager.shared
+        auth.invalidateLocalSession()
+        defer { auth.invalidateLocalSession() }
+        _ = try await NetworkManager.firstValue(auth.login(identifier: "owner@example.invalid", password: f.password))
+        guard auth.canEnterProduct, auth.currentUser?.id == "act_editor_owner" else { return XCTFail("Fixture login") }
+        let session = try XCTUnwrap(AppGrantSession.current)
+        let store = ConnectedAppsStore()
+        await store.load()
+        let apps = try XCTUnwrap(store.page?.apps)
+        XCTAssertEqual(apps.count, 2)
+        let reader = try XCTUnwrap(apps.first { $0.name == "Selected" && $0.selectedRead && !$0.canCreate })
+        let writer = try XCTUnwrap(apps.first { $0.name == "Writer" && !$0.selectedRead && $0.canCreate })
+        XCTAssertEqual(reader.read_enabled, true)
+        XCTAssertEqual(Set(reader.selected_notes?.map(\.id) ?? []), [f.remove, f.keep])
+        await store.change(reader, noteID: f.remove)
+        XCTAssertNil(store.failure)
+        XCTAssertEqual(store.page?.apps.first(where: { $0.id == reader.id })?.selected_notes?.map(\.id), [f.keep])
+        await store.change(writer)
+        XCTAssertNil(store.failure)
+        XCTAssertEqual(store.page?.apps.map(\.id), [reader.id])
+        auth.invalidateLocalSession()
+        _ = try await NetworkManager.firstValue(auth.login(identifier: "other@example.invalid", password: f.password))
+        XCTAssertEqual(auth.currentUser?.id, "act_editor_other")
+        await store.load()
+        XCTAssertEqual(store.page?.apps, [])
+        do {
+            _ = try await session.list()
+            XCTFail("Retired session")
+        } catch NetworkError.unauthorized {}
+        await store.change(reader)
+        XCTAssertEqual(store.page?.apps, [])
     }
 }

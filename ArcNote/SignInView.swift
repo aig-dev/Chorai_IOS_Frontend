@@ -84,6 +84,14 @@ struct SignInView: View {
                             .multilineTextAlignment(.center)
                             .accessibilityIdentifier("signin.error")
                             .id("signin.error")
+                        NavigationLink("Get help signing in") {
+                            WebViewPage(url: ChoraiWebDestination.report, title: "Help & Report")
+                                .navigationTitle("Help & Report")
+                                .navigationBarTitleDisplayMode(.inline)
+                        }
+                        .font(.footnote.weight(.medium))
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("signin.help")
                     }
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("--ui-test-ordinary-phone-signin"),

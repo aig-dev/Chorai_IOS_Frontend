@@ -811,6 +811,8 @@ final class RecentNotesServer: @unchecked Sendable {
     private var deletionID: String?
     private var restoreCount = 0
     var deletionRequests: Int { queue.sync { deletionID == nil ? 0 : 1 } }
+    private var supportRequests = 0
+    var helpLoads: Int { queue.sync { supportRequests } }
     var restorations: Int { queue.sync { restoreCount } }
 
     private func respondToDeletion(_ connection: NWConnection, method: String, path: String,
@@ -864,6 +866,17 @@ final class RecentNotesServer: @unchecked Sendable {
         guard let url = CFHTTPMessageCopyRequestURL(request)?.takeRetainedValue() as URL?,
               let method = CFHTTPMessageCopyRequestMethod(request)?.takeRetainedValue() as String? else {
             send(connection, status: 400)
+            return
+        }
+        if url.path == "/report" {
+            guard method == "GET", body.isEmpty, url.query == nil,
+                  Self.header("Authorization", in: request) == nil, Self.header("Cookie", in: request) == nil,
+                  Self.header("Referer", in: request) == nil else { send(connection, status: 403); return }
+            supportRequests += 1
+            guard supportRequests > 1 else { send(connection, status: 503); return }
+            let bytes = Data("<html><body><p>Report a Bug</p></body></html>".utf8)
+            let header = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\n\r\n"
+            connection.send(content: Data(header.utf8) + bytes, completion: .contentProcessed { _ in connection.cancel() })
             return
         }
         if libraryFixture == .accountDeletion {

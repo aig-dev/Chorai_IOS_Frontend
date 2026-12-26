@@ -1,10 +1,3 @@
-//
-//  WebView.swift
-//  ArcNote
-//
-//  Created by 海了个螺 on 2025/7/23.
-//
-
 import CoreFlow
 import SwiftUI
 import WebKit
@@ -13,100 +6,105 @@ struct WebView: UIViewRepresentable {
     let url: URL
     @Binding var isLoading: Bool
     @Binding var showError: Bool
-    @Binding var errorMessage: String
-    
+
     func makeUIView(context: Context) -> WKWebView {
-        let webView = WKWebView()
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
-        
-        // 在创建时立即加载页面
-        let request = URLRequest(url: url)
-        webView.load(request)
-        
+        var target = url
+        #if DEBUG && targetEnvironment(simulator)
+        if url == ChoraiWebDestination.report, ProcessInfo.processInfo.arguments.contains("--ui-test-report"),
+           APIConfiguration.environmentLabel == "override", let root = URL(string: APIConfiguration.baseURL),
+           root.host == "127.0.0.1", root.port != nil {
+            target = root.appendingPathComponent("report")
+        }
+        #endif
+        webView.load(URLRequest(url: target))
         return webView
     }
-    
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        // 不在这里加载页面，避免重复加载
-    }
-    
+
+    func updateUIView(_ webView: WKWebView, context: Context) {}
+
     func makeCoordinator() -> Coordinator {
-        Coordinator(isLoading: $isLoading, showError: $showError, errorMessage: $errorMessage)
+        Coordinator(isLoading: $isLoading, showError: $showError)
     }
-    
-    class Coordinator: NSObject, WKNavigationDelegate {
+
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate {
         @Binding var isLoading: Bool
         @Binding var showError: Bool
-        @Binding var errorMessage: String
-        
-        init(isLoading: Binding<Bool>, showError: Binding<Bool>, errorMessage: Binding<String>) {
-            self._isLoading = isLoading
-            self._showError = showError
-            self._errorMessage = errorMessage
+
+        init(isLoading: Binding<Bool>, showError: Binding<Bool>) {
+            _isLoading = isLoading
+            _showError = showError
         }
-        
-        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            isLoading = true
-            showError = false
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+            guard navigationResponse.isForMainFrame,
+                  let response = navigationResponse.response as? HTTPURLResponse,
+                  response.statusCode >= 400 else { return .allow }
+            // A submission error belongs to the loaded form. Keep any input in place.
+            if isLoading { fail() }
+            return .cancel
         }
-        
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             isLoading = false
             showError = false
         }
-        
+
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            // 忽略用户取消操作 (-999) 和其他常见的非致命错误
-            if let nsError = error as NSError?, nsError.code == NSURLErrorCancelled {
-                return
-            }
-            
-            isLoading = false
-            showError = true
-            errorMessage = error.localizedDescription
+            if (error as NSError).code != NSURLErrorCancelled { fail() }
         }
-        
+
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            // 忽略用户取消操作 (-999) 和其他常见的非致命错误
-            if let nsError = error as NSError?, nsError.code == NSURLErrorCancelled {
-                return
-            }
-            
+            if isLoading, (error as NSError).code != NSURLErrorCancelled { fail() }
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail() }
+
+        private func fail() {
             isLoading = false
             showError = true
-            errorMessage = error.localizedDescription
         }
     }
 }
 
-// MARK: WebView 页面
 struct WebViewPage: View {
     let url: URL
     let title: String
-    @Environment(\.dismiss) private var dismiss
     @State private var isLoading = true
     @State private var showError = false
-    @State private var errorMessage = ""
-    
+    @State private var attempt = 0
+
     var body: some View {
         ZStack {
-            WebView(
-                url: url,
-                isLoading: $isLoading,
-                showError: $showError,
-                errorMessage: $errorMessage
-            )
-            .opacity(isLoading ? 0 : 1)
-            
+            WebView(url: url, isLoading: $isLoading, showError: $showError)
+                .id(attempt)
+                .opacity(isLoading || showError ? 0 : 1)
+                .allowsHitTesting(!isLoading && !showError)
+                .accessibilityHidden(isLoading || showError)
+                .ignoresSafeArea(.all)
+            if showError {
+                VStack(spacing: 12) {
+                    Text("Couldn’t load \(title).").foregroundStyle(.secondary)
+                    Button("Retry") {
+                        isLoading = true
+                        showError = false
+                        attempt += 1
+                    }
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("web.retry")
+                }
+            } else if isLoading {
+                ProgressView().accessibilityLabel("Loading \(title)")
+            }
         }
-        .ignoresSafeArea(.all)
         .background(ChoraiTheme.background)
     }
 }
 
 #Preview {
-    WebViewPage(
-        url: ChoraiWebDestination.terms,
-        title: "Terms of Service"
-    )
+    WebViewPage(url: ChoraiWebDestination.terms, title: "Terms of Service")
 }

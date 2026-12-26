@@ -33,6 +33,13 @@ enum APIEnvironment: String, CaseIterable {
         return "/api/agent/devices/" + id
     }
 
+    static let connectedAppsPath = "/api/auth/connected-apps"
+
+    static func changeGrantPath(_ id: String, removingNote: Bool) -> String? {
+        guard UUID(uuidString: id) != nil else { return nil }
+        return connectedAppsPath + "/" + id + (removingNote ? "/remove-note" : "/revoke")
+    }
+
     static let accountDeletionPath = "/api/auth/account-deletion"
 
     enum AccessRoute {

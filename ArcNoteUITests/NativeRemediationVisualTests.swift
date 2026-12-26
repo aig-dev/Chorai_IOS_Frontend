@@ -29,6 +29,28 @@ final class NativeRemediationVisualTests: XCTestCase {
         XCTAssertTrue(app.buttons["user-profile.followers-count"].isHittable)
     }
 
+    func testConnectedAppsRemoveOneAndConfirmBeforeDisconnect() {
+        launch(["--dev-preview", "--ui-test-app-grants"])
+        tap("side-menu.open")
+        tap("side-menu.settings")
+        tap("settings.account-privacy")
+        ready("screen.account-privacy")
+        scrollTo("apps.remove.first")
+        XCTAssertTrue(app.staticTexts["Read selected notes"].exists)
+        tap("apps.remove.first")
+        gone("apps.remove.first")
+        ready("apps.remove.second")
+        scrollTo("apps.disconnect")
+        capture("permissions")
+        tap("apps.disconnect")
+        app.alerts.buttons["Cancel"].tap()
+        ready("apps.remove.second")
+        tap("apps.disconnect")
+        app.alerts.buttons["Disconnect"].tap()
+        gone("apps.disconnect")
+        ready("apps.empty")
+    }
+
     func testAccountPrivacyKeepsFailedChangesAndBlockedListReachable() {
         openSidebar()
         tap("side-menu.settings")

@@ -163,7 +163,7 @@ struct SideMenuView: View {
                     SideMenuItem(imageName: "settings", title: "Settings", accessibilityIdentifier: "side-menu.settings") {
                         navigateToSettings = true
                     }
-                    SideMenuItem(imageName: "help", title: "Help & Report") {
+                    SideMenuItem(imageName: "help", title: "Help & Report", accessibilityIdentifier: "side-menu.help") {
                         navigateToHelpReport = true
                     }
                 }

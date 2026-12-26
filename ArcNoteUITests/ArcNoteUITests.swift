@@ -4830,6 +4830,19 @@ final class ArcNoteUITests: XCTestCase {
         try await advance("iosDone", waitingFor: "")
     }
 
+    func testAnonymousHelpRetriesInitialFailureInPlace() throws {
+        let server = try RecentNotesServer(libraryFixture: .activeNote)
+        defer { app.terminate(); server.stop() }
+        app.launchArguments.append("--ui-test-report")
+        try openPrivacyFixture(server)
+        tapFirstHittableButton(label: "Open menu")
+        tap("side-menu.help")
+        tap("web.retry")
+        XCTAssertTrue(app.webViews.staticTexts["Report a Bug"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["web.retry"].exists)
+        XCTAssertEqual(server.helpLoads, 2)
+    }
+
     func testAccountDeletionFromSettingsAndFreshRecoveryAfterRelaunch() throws {
         let server = try RecentNotesServer(libraryFixture: .accountDeletion)
         defer { app.terminate(); server.stop() }
@@ -4877,6 +4890,7 @@ final class ArcNoteUITests: XCTestCase {
         password.typeText("test")
         tap("signin.submit")
         XCTAssertTrue(waitFor("signin.error").label.contains("Check deletion status"))
+        _ = waitFor("signin.help")
         captureVisual("deletion-login-blocked")
         XCTAssertEqual(server.restorations, 0)
         let check = waitForButton("signin.deletion-status")

@@ -7,6 +7,7 @@ dir=$2
 origin=$3
 [[ $origin =~ ^http://127\.0\.0\.1:[0-9]+$ && -d "$dir" ]] || exit 2
 case "$part" in
+  apps) [[ -f "$dir/apps.json" ]] || exit 2 ;;
   chat-*) [[ -f "$dir/chat.json" ]] || exit 2 ;;
   *) [[ -f "$dir/session.json" ]] || exit 2 ;;
 esac
@@ -39,6 +40,11 @@ if [[ "$part" == notes || "$part" == draft || "$part" == resolve ]]; then
 fi
 export TEST_RUNNER_CHORAI_API_BASE_URL="$origin"
 case "$part" in
+  apps)
+    export TEST_RUNNER_CHORAI_UI_TEST_APPS_FIXTURE="$dir/apps.json"
+    suite=IsolatedConnectedAppsTests
+    expected=1
+    ;;
   accounts)
     export TEST_RUNNER_CHORAI_UI_TEST_DELETION_FIXTURE="$dir/deletion.json"
     export TEST_RUNNER_CHORAI_UI_TEST_SIGNUP_FIXTURE="$dir/signup.json"

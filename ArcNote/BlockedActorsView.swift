@@ -6,6 +6,8 @@ struct AccountPrivacyView: View {
     @ObservedObject private var authManager = AuthManager.shared
     @ObservedObject private var profileManager = UserProfileManager.shared
     @StateObject private var privacyStore: PrivacySettingsStore
+    @StateObject private var connectedApps = ConnectedAppsStore.settings()
+    @Environment(\.scenePhase) private var phase
     @State private var navigateToBlockedUsers = false
 
     init(
@@ -27,6 +29,7 @@ struct AccountPrivacyView: View {
             SettingsFormSection(title: "Audience & Visibility", identifier: "account-privacy.visibility.section") {
                 privacyContent
             }
+            ConnectedAppsSection(store: connectedApps)
             SettingsFormSection(title: "Community", identifier: "account-privacy.community.section") {
                 SettingsRow(imageName: "account", title: "Blocked Users", accessibilityIdentifier: "account-privacy.blocked-users") {
                     navigateToBlockedUsers = true
@@ -77,6 +80,13 @@ struct AccountPrivacyView: View {
                 .foregroundStyle(.clear)
                 .frame(width: 1, height: 1)
                 .accessibilityIdentifier("screen.account-privacy")
+        }
+        .task(id: phase == .active ? connectedApps.activeSession : nil) {
+            if phase == .active { await connectedApps.load() }
+            else { connectedApps.clear() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .cardReadSessionDidChange)) { _ in
+            connectedApps.clear()
         }
         .task(id: actorID) {
             await privacyStore.load(actorID: actorID)
