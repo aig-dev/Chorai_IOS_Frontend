@@ -229,7 +229,10 @@ struct ArcNoteApp: App {
         } else if isPrivateBetaEntryUITestRoute {
             PrivateBetaEntryFixtureScreen()
         } else if isCardEditorShellUITestRoute {
-            if let mode = ProcessInfo.processInfo.environment["CHORAI_CARD_EDITOR_FIXTURE_MODE"],
+            if #available(iOS 26, *), let mode = ProcessInfo.processInfo.environment["CHORAI_CARD_EDITOR_FIXTURE_MODE"],
+               mode.hasPrefix("voice-") {
+                VoiceNoteFixture(scenario: mode)
+            } else if let mode = ProcessInfo.processInfo.environment["CHORAI_CARD_EDITOR_FIXTURE_MODE"],
                ["persisted-background", "held-background", "owner-background"].contains(mode) {
                 BackgroundRecoveryFixture(held: mode == "held-background", ownerChoice: mode == "owner-background")
             } else { CardEditorShellFixtureScreen() }

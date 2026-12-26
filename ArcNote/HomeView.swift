@@ -1099,6 +1099,7 @@ struct NotesListView: View {
     let onNoteCreated: (String, String) -> Void
     let onCardRoutePresentationChanged: (Bool) -> Void
     @State private var navigateToCreate = false
+    @State private var initialVoiceText = ""
 
     private var isLibraryTipVisible: Bool {
         contextualTipStore?.isVisible(
@@ -1230,32 +1231,42 @@ struct NotesListView: View {
                             )
                         }
 
-                        ZStack {
-                            Button {
-                                contextualTipStore?.complete(
-                                    .libraryCreate,
-                                    onboardingState: onboardingStore?.contextualTipState,
-                                    targetIsVisible: true
-                                )
-                                dismissLibraryTipIfVisible()
-                                navigateToCreate = true
-                            } label: {
-                                Label("New note", systemImage: "square.and.pencil")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(ChoraiTheme.onAccent)
-                                    .padding(.horizontal, 16)
-                                    .frame(height: 52)
+                        HStack(spacing: 10) {
+                            if #available(iOS 26.0, *) {
+                                VoiceNoteButton(create: { text in
+                                    dismissLibraryTipIfVisible()
+                                    initialVoiceText = text
+                                    navigateToCreate = true
+                                })
                             }
-                            .choraiGlassButton(prominent: true)
-                            .anchorPreference(
-                                key: MergeTaskRailAnchorPreferenceKey.self,
-                                value: .bounds,
-                                transform: { $0 }
-                            )
-                            .accessibilityIdentifier("note.create")
-                            .accessibilityHint("Create a Library note")
+                            ZStack {
+                                Button {
+                                    contextualTipStore?.complete(
+                                        .libraryCreate,
+                                        onboardingState: onboardingStore?.contextualTipState,
+                                        targetIsVisible: true
+                                    )
+                                    dismissLibraryTipIfVisible()
+                                    initialVoiceText = ""
+                                    navigateToCreate = true
+                                } label: {
+                                    Label("New note", systemImage: "square.and.pencil")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(ChoraiTheme.onAccent)
+                                        .padding(.horizontal, 16)
+                                        .frame(height: 52)
+                                }
+                                .choraiGlassButton(prominent: true)
+                                .anchorPreference(
+                                    key: MergeTaskRailAnchorPreferenceKey.self,
+                                    value: .bounds,
+                                    transform: { $0 }
+                                )
+                                .accessibilityIdentifier("note.create")
+                                .accessibilityHint("Create a Library note")
 
-                            ContextualGuideTargetHalo(isVisible: isLibraryTipVisible)
+                                ContextualGuideTargetHalo(isVisible: isLibraryTipVisible)
+                            }
                         }
                     }
                     .padding(.trailing, 24)
@@ -1265,11 +1276,13 @@ struct NotesListView: View {
         }
         .navigationDestination(isPresented: $navigateToCreate) {
             NewNoteView(
+                initialText: initialVoiceText,
                 onCreated: onNoteCreated,
                 onFinishCreation: onboardingFinishAction
             )
         }
         .onChange(of: navigateToCreate) { isPresented in
+            if !isPresented { initialVoiceText = "" }
             // Pair one coverage update with each actual push/pop transition.
             onCardRoutePresentationChanged(isPresented)
         }

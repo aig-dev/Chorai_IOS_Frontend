@@ -73,6 +73,51 @@ final class ArcNoteUITests: XCTestCase {
         )], timeout: 8), .completed)
     }
 
+    private func launchVoice(_ scenario: String) throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("SpeechAnalyzer requires iOS 26") }
+        app.launchArguments.append("--ui-test-card-editor-shell")
+        app.launchEnvironment["CHORAI_CARD_EDITOR_FIXTURE_MODE"] = "voice-" + scenario
+        app.launch()
+        tap("note.voice")
+    }
+
+    func testVoiceNoteDeliversOneEditableOfflineDraft() throws {
+        try launchVoice("normal")
+        tap("voice.stop")
+        waitFor("cardEditorContent")
+        waitForLabel("voice.local-check", expected: "One private draft")
+        if app.keyboards.firstMatch.waitForExistence(timeout: 2) { dismissCardEditorKeyboardWithVerticalDrag() }
+        appendToCardEditorParagraph(" More", after: "Friday proposal")
+        waitForLabel("voice.local-check", expected: "Edited private draft")
+    }
+
+    func testVoiceDownloadCancelAndInterruption() throws {
+        try launchVoice("download")
+        tap("voice.download")
+        XCTAssertTrue(waitForButton("voice.stop").exists)
+        app.buttons.matching(identifier: "voice.cancel").firstMatch.tap()
+        XCTAssertTrue(waitForButton("note.voice").exists)
+        XCTAssertFalse(app.descendants(matching: .any)["cardEditorContent"].exists)
+        app.terminate()
+        try launchVoice("interrupted")
+        tap("voice.stop")
+        XCTAssertTrue(waitFor("voice.notice").exists)
+        tap("voice.use")
+        waitForLabel("voice.local-check", expected: "One private draft")
+    }
+
+    func testVoiceTypingFallbackAndSilenceNeverCreateEmptyNotes() throws {
+        for scenario in ["unavailable", "denied", "silence"] {
+            try launchVoice(scenario)
+            if scenario == "silence" { tap("voice.stop") }
+            XCTAssertTrue(waitFor("voice.notice").exists)
+            tap("voice.type")
+            waitFor("cardEditorContent")
+            waitForLabel("voice.local-check", expected: "No saved draft")
+            app.terminate()
+        }
+    }
+
     func testShareExtensionCancelAndPrivateCapture() {
         launchShareHost()
         app.buttons["Send text"].tap()

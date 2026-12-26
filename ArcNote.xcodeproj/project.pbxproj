@@ -128,6 +128,7 @@
 		C0DEF1452F60000100000003 /* MergeTaskRailAnchor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF1452F60000100000002 /* MergeTaskRailAnchor.swift */; };
 		C0DEF1462F60000100000003 /* NetworkNoteSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF1462F60000100000002 /* NetworkNoteSyncService.swift */; };
 		C0DEF1472F60000100000003 /* LocalNotesController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF1472F60000100000002 /* LocalNotesController.swift */; };
+		CB05000126AC000000000003 /* VoiceNoteCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB05000126AC000000000002 /* VoiceNoteCapture.swift */; };
 		C0DEF2002F70000100000001 /* BlockNoteEditor in Frameworks */ = {isa = PBXBuildFile; productRef = C0DEF2002F70000100000003 /* BlockNoteEditor */; };
 		C0DEF3002F80000100000011 /* BlockNoteCardEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF3002F80000100000021 /* BlockNoteCardEditor.swift */; };
 		C0DEF3002F80000100000012 /* CardEditorShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF3002F80000100000022 /* CardEditorShell.swift */; };
@@ -344,6 +345,7 @@
 		C0DEF1452F60000100000002 /* MergeTaskRailAnchor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MergeTaskRailAnchor.swift; sourceTree = "<group>"; };
 		C0DEF1462F60000100000002 /* NetworkNoteSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkNoteSyncService.swift; sourceTree = "<group>"; };
 		C0DEF1472F60000100000002 /* LocalNotesController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNotesController.swift; sourceTree = "<group>"; };
+		CB05000126AC000000000002 /* VoiceNoteCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceNoteCapture.swift; sourceTree = "<group>"; };
 		C0DEF3002F80000100000021 /* BlockNoteCardEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlockNoteCardEditor.swift; sourceTree = "<group>"; };
 		C0DEF3002F80000100000022 /* CardEditorShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardEditorShell.swift; sourceTree = "<group>"; };
 		C0DEF3002F80000100000023 /* CardEditorMetadataRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardEditorMetadataRows.swift; sourceTree = "<group>"; };
@@ -616,6 +618,7 @@
 				C0DEF1112F60000100000002 /* NetworkCoreCardEditingService.swift */,
 				C0DEF1462F60000100000002 /* NetworkNoteSyncService.swift */,
 				C0DEF1472F60000100000002 /* LocalNotesController.swift */,
+				CB05000126AC000000000002 /* VoiceNoteCapture.swift */,
 				C0DEF1122F60000100000002 /* NetworkCoreInterestSelectionService.swift */,
 				C0DEF1132F60000100000002 /* NetworkCoreCardLikeService.swift */,
 				C0DEF1142F60000100000002 /* CardEngagementCenter.swift */,
@@ -871,6 +874,7 @@
 				C0DEF1112F60000100000003 /* NetworkCoreCardEditingService.swift in Sources */,
 				C0DEF1462F60000100000003 /* NetworkNoteSyncService.swift in Sources */,
 				C0DEF1472F60000100000003 /* LocalNotesController.swift in Sources */,
+				CB05000126AC000000000003 /* VoiceNoteCapture.swift in Sources */,
 				C0DEF1122F60000100000003 /* NetworkCoreInterestSelectionService.swift in Sources */,
 				C0DEF1132F60000100000003 /* NetworkCoreCardLikeService.swift in Sources */,
 				C0DEF1142F60000100000003 /* CardEngagementCenter.swift in Sources */,

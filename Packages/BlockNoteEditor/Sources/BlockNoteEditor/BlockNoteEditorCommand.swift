@@ -29,6 +29,7 @@ public struct BlockNoteInitialDocument: Equatable, Sendable {
 
 public enum BlockNoteDocumentProfile: String, Codable, Sendable {
     case standard
+    case initialText
     case mergeArtifact
 }
 

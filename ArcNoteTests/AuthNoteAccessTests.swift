@@ -1,4 +1,6 @@
 import XCTest
+import AVFAudio
+import Speech
 import CoreFlow
 @testable import ArcNote
 
@@ -225,9 +227,63 @@ final class IsolatedCaptureHandoffTests: XCTestCase {
         XCTAssertTrue(note.isSynchronized)
         XCTAssertNotNil(note.serverAssetID)
         XCTAssertEqual(note.body.content, item.plainText)
+        try await sendOfflineVoiceDraft(scope: XCTUnwrap(auth.currentNoteScope))
         auth.invalidateLocalSession()
         await local.refreshAccess().value
         let cleared = try await inbox.current()
         XCTAssertNil(cleared)
+    }
+
+    private func sendOfflineVoiceDraft(scope: NoteStoreScope) async throws {
+        let input = VoiceNoteSession(source: FixtureVoiceSource("voice-normal"),
+                                     authorized: { AuthManager.shared.currentNoteScope == scope })
+        await input.start()
+        await input.stop()
+        let body = OfflineNoteBody(content: try XCTUnwrap(input.takeText()))
+        await input.stop()
+        XCTAssertNil(input.takeText())
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let offline = try await NoteLocalStore.open(rootURL: root, scope: scope)
+        let note = try await offline.create(body: body)
+        try await offline.close()
+        let reopened = try await NoteLocalStore.open(rootURL: root, scope: scope)
+        let restored = try await reopened.note(localID: note.localID)
+        XCTAssertEqual(restored?.body, body)
+        let service = NetworkNoteSyncService(scope: scope)
+        let sync = try NoteSyncCoordinator(store: reopened, service: service)
+        await sync.resume()
+        await sync.synchronize(forceRetry: true)
+        await sync.synchronize(forceRetry: true)
+        let saved = try await reopened.note(localID: note.localID)
+        XCTAssertEqual(saved?.isPublic, false)
+        XCTAssertEqual(saved?.isSynchronized, true)
+        await sync.suspend()
+        try await reopened.close()
+    }
+}
+
+@MainActor
+final class VoicePCMTests: XCTestCase {
+    func testConvertsStereoBuffersToTranscriberFormatWithoutFiles() async throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Requires SpeechAnalyzer") }
+        let hardware = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let speech = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
+                                                channels: 1, interleaved: false))
+        let converter = try VoicePCMConverter(input: hardware, output: speech)
+        var frames = 0
+        for _ in 0..<10 {
+            let raw = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: hardware, frameCapacity: 2048))
+            raw.frameLength = 2048
+            for channel in 0..<2 {
+                for sample in 0..<2048 { raw.floatChannelData?[channel][sample] = 0.05 }
+            }
+            let converted = try await converter.convert(AnalyzerInput(buffer: raw))
+            XCTAssertEqual(converted.buffer.format, speech)
+            frames += Int(converted.buffer.frameLength)
+            XCTAssertGreaterThan(abs(Int(converted.buffer.int16ChannelData?[0][100] ?? 0)), 10)
+        }
+        XCTAssertEqual(Double(frames), 20480.0 / 3.0, accuracy: 4.0)
     }
 }

@@ -17,12 +17,13 @@ private struct CardEditorSeed: Identifiable {
     let initialIsPublic: Bool
     let isPinned: Bool
 
-    static func newNote() -> CardEditorSeed {
+    static func newNote(text: String = "") -> CardEditorSeed {
         CardEditorSeed(
             id: UUID(),
             document: BlockNoteInitialDocument(
                 contentJSON: nil,
-                fallbackMarkdown: ""
+                fallbackMarkdown: text,
+                profile: text.isEmpty ? .standard : .initialText
             ),
             revision: 0,
             isNew: true,
@@ -55,6 +56,7 @@ struct NewNoteView: View {
 
     init(
         cardId: String = "",
+        initialText: String = "",
         creationID: String = UUID().uuidString, suppliedService: LocalCoreCardEditingService? = nil,
         localNotes: LocalNotesController = .shared,
         onCreated: @escaping (String, String) -> Void = { _, _ in },
@@ -75,7 +77,7 @@ struct NewNoteView: View {
                 createRequestID: creationID,
                 draft: CardEditingDraft(
                     title: nil,
-                    content: "",
+                    content: isNew ? initialText : "",
                     tags: [],
                     isPublic: false
                 ),
@@ -85,7 +87,7 @@ struct NewNoteView: View {
                 preservesLocalDrafts: true
             )
         )
-        _editorSeed = State(initialValue: isNew ? .newNote() : nil)
+        _editorSeed = State(initialValue: isNew ? .newNote(text: initialText) : nil)
     }
 
     var body: some View {
@@ -448,6 +450,7 @@ private struct CardEditorSessionView: View {
             configureNativeActions()
             persistenceSession.setVisible(true)
             localNotes.registerEditor(persistenceSession)
+            if seed.document.profile == .initialText, editingStore.isDraftDirty { scheduleLocalSave() }
         }
         #if DEBUG
         .overlay(alignment: .bottom) {

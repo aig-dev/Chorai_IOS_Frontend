@@ -32,6 +32,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Chorai uses your microphone for short voice notes. Speech is transcribed on this iPhone. Only the resulting text is saved.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Chorai uses your camera when you choose to take a photo for a note.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
