@@ -171,6 +171,21 @@ final class ArcNoteUITests: XCTestCase {
         waitForLabel("voice.local-check", expected: "One private draft")
     }
 
+    func testVoiceRetryKeepsAnInterruptedFragmentOutOfTheNextTake() throws {
+        try launchVoice("retry")
+        tap("voice.stop")
+        waitForLabel("voice.notice", expected: "Recording stopped. The last words may be missing.")
+        tap("voice.retry")
+        tap("voice.stop")
+        waitForLabel("voice.notice", expected: "No speech was recognized.")
+        XCTAssertTrue(waitForButton("voice.use").exists)
+        XCTAssertFalse(app.descendants(matching: .any)["cardEditorContent"].exists)
+        tap("voice.retry")
+        tap("voice.stop")
+        waitFor("cardEditorContent")
+        waitForLabel("voice.local-check", expected: "One private draft")
+    }
+
     func testVoiceTypingFallbackAndSilenceNeverCreateEmptyNotes() throws {
         for scenario in ["unavailable", "denied", "silence"] {
             try launchVoice(scenario)

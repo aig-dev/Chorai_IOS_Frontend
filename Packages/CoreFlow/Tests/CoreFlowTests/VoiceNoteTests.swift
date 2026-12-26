@@ -84,6 +84,57 @@ final class VoiceNoteTests: XCTestCase {
         XCTAssertNil(input.takeText())
     }
 
+    func testRetryStartsANewTakeAndRejectsTheInterruptedCallback() async {
+        let source = Source()
+        let input = VoiceNoteSession(source: source, authorized: { true })
+        await input.start()
+        source.receive?("Interrupted words")
+        let stale = source.receive
+        source.trouble?()
+        await input.start()
+        stale?(" should be ignored")
+        source.receive?("New")
+        source.receive?(" thought")
+        await input.stop()
+        XCTAssertEqual(input.phase, .ready)
+        XCTAssertEqual(input.takeText(), "New thought")
+        XCTAssertNil(input.takeText())
+    }
+
+    func testSilentRetryNeverAutomaticallySavesTheInterruptedTake() async {
+        let source = Source()
+        let input = VoiceNoteSession(source: source, authorized: { true })
+        await input.start()
+        source.receive?("Confirmed fragment")
+        input.interrupt()
+        await input.start()
+        source.receive?(" ")
+        await input.stop()
+        XCTAssertEqual(input.phase, .failed(.silence))
+        // The interrupted fragment is still available via the explicit Use text action.
+        XCTAssertEqual(input.takeText(), "Confirmed fragment")
+        XCTAssertNil(input.takeText())
+    }
+
+    func testRetryKeepsOnlyTheLatestConfirmedFragmentAndCancelClearsIt() async {
+        let source = Source()
+        let input = VoiceNoteSession(source: source, authorized: { true })
+        await input.start()
+        source.receive?("First")
+        input.interrupt()
+        await input.start()
+        source.receive?("Second")
+        input.interrupt()
+        XCTAssertEqual(input.text, "Second")
+        await input.start()
+        input.cancel()
+        source.receive?("late")
+        await input.start()
+        await input.stop()
+        XCTAssertEqual(input.phase, .failed(.silence))
+        XCTAssertNil(input.takeText())
+    }
+
     func testCancelDuringFinishingAndAccountChangeDiscardStaleCallbacks() async {
         final class Access { var valid = true }
         let access = Access()

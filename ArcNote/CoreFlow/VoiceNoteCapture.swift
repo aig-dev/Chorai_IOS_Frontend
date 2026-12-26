@@ -340,6 +340,7 @@ private struct VoiceSheet: View {
 final class FixtureVoiceSource: VoiceNoteSource {
     let scenario: String
     var installed = false
+    private var take = 0
     var receive: (@MainActor (String) -> Void)?
     init(_ scenario: String) { self.scenario = scenario }
     func readiness() async -> VoiceNoteReadiness {
@@ -353,6 +354,11 @@ final class FixtureVoiceSource: VoiceNoteSource {
         receive = finalText
     }
     func finish() async throws {
+        if scenario == "voice-retry" {
+            take += 1
+            if take == 1 { receive?("Interrupted fragment"); throw CancellationError() }
+            if take == 2 { return }
+        }
         if scenario != "voice-silence" { receive?(scenario == "voice-restart" ? "Relaunch idea" : "Friday proposal") }
         if scenario == "voice-interrupted" { throw CancellationError() }
     }
@@ -391,7 +397,8 @@ private struct VoiceDraftCheck: View {
     private var proof: String {
         if library.notes.isEmpty { return "No saved draft" }
         guard library.notes.count == 1, let first = library.notes.first, !first.isPublic,
-              first.body.content.contains("Friday proposal") else { return "Unexpected draft" }
+              first.body.content.contains("Friday proposal"),
+              !first.body.content.contains("Interrupted fragment") else { return "Unexpected draft" }
         return first.body.content.contains("More") ? "Edited private draft" : "One private draft"
     }
 }

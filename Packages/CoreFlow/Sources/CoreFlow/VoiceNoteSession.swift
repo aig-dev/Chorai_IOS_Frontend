@@ -26,6 +26,8 @@ public final class VoiceNoteSession: ObservableObject {
     private let source: any VoiceNoteSource
     private let limit: Duration
     private let authorized: @MainActor () -> Bool
+    // Keep an interrupted take available for Use text if a new recording is silent.
+    private var retryFragment = ""
     private var turn: UUID?
     private var timer: Task<Void, Never>?
 
@@ -68,6 +70,8 @@ public final class VoiceNoteSession: ObservableObject {
             let allowed = await source.microphonePermission()
             guard current(id) else { return }
             guard allowed else { return fail(.microphone) }
+            retryFragment = text
+            text = ""
             try await source.start(finalText: { [weak self] segment in
                 guard let self, self.current(id) else { return }
                 self.text += segment
@@ -98,7 +102,9 @@ public final class VoiceNoteSession: ObservableObject {
             guard current(id) else { return }
             turn = nil
             text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            phase = text.isEmpty ? .failed(.silence) : .ready
+            guard !text.isEmpty else { return fail(.silence) }
+            retryFragment = ""
+            phase = .ready
         } catch {
             if current(id) { fail(.interrupted) }
         }
@@ -110,6 +116,7 @@ public final class VoiceNoteSession: ObservableObject {
 
     public func cancel() {
         end()
+        retryFragment = ""
         text = ""
         phase = .idle
     }
@@ -135,6 +142,8 @@ public final class VoiceNoteSession: ObservableObject {
 
     private func fail(_ reason: Failure) {
         end()
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = retryFragment }
+        retryFragment = ""
         phase = .failed(reason)
     }
 
