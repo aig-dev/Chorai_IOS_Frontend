@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 
 struct SideMenuView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
@@ -93,6 +94,12 @@ struct SideMenuView: View {
                 userProfileManager.fetchCurrentUserProfile()
                 refreshNotificationIndicator()
             }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active, isPresented, loadsDataOnAppear { refreshNotificationIndicator() }
+        }
+        .onChange(of: navigateToNotification) { open in
+            if !open, isPresented, loadsDataOnAppear { refreshNotificationIndicator() }
         }
         .onChange(of: isPresented) { isShowing in
             if isShowing { pendingLibraryAction = nil }

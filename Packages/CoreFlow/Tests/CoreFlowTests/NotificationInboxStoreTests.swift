@@ -173,36 +173,32 @@ final class NotificationInboxStoreTests: XCTestCase {
         )
     }
 
-    func testReadAllLoadedSuccessCommitsEveryLoadedRow() async {
+    func testReadAllUsesOneSnapshotWithUnreadOnUnloadedPagesAndKeepsLaterArrival() async {
+        let first = CommunityNotification.fixture("ntf_first", isRead:true)
+        let later = CommunityNotification.fixture("ntf_later")
         let service = NotificationServiceStub(
-            pages: [.success(.init(
-                items: [
-                    .fixture("ntf_a"),
-                    .fixture("ntf_b"),
-                    .fixture("ntf_read", isRead: true)
-                ],
-                page: 1, perPage: 20, total: 3, unreadCount: 2
-            ))],
-            marks: [
-                .init(expectedID: "ntf_a", result: .success(())),
-                .init(expectedID: "ntf_b", result: .success(()))
-            ]
+            pages: [
+                .success(.init(items:[first], page:1, perPage:20, total:45, unreadCount:24)),
+                .success(.init(items:[later,first], page:1, perPage:20, total:46, unreadCount:1))
+            ],
+            marks:[.init(expectedID:"all",result:.success(()))]
         )
         let store = NotificationInboxStore(service: service)
         store.load(actorID: "act_owner")
         await waitUntil { store.phase == .ready }
-
-        store.markAllLoadedRead()
+        store.markAllRead()
+        store.markAllRead()
         await waitUntil { !store.isMarkingAll }
-
-        XCTAssertTrue(store.items.allSatisfy(\.isRead))
-        XCTAssertEqual(store.unreadCount, 0)
+        XCTAssertEqual(store.items, [later,first])
+        XCTAssertEqual(store.unreadCount, 1)
         XCTAssertNil(store.actionFailure)
         let requests = await service.markRequests()
-        XCTAssertEqual(requests, ["ntf_a", "ntf_b"])
+        XCTAssertEqual(requests, ["all"])
+        let pages = await service.pageRequests()
+        XCTAssertEqual(pages.map(\.page), [1,1])
     }
 
-    func testReadAllPartialFailureRestoresThenReloadsCanonicalPages() async {
+    func testReadAllLostReceiptRestoresThenReloadsCanonicalPages() async {
         let initialA = CommunityNotification.fixture("ntf_a")
         let initialB = CommunityNotification.fixture("ntf_b")
         let initialC = CommunityNotification.fixture("ntf_c")
@@ -227,9 +223,8 @@ final class NotificationInboxStoreTests: XCTestCase {
                 ))
             ],
             marks: [
-                .init(expectedID: "ntf_a", result: .success(())),
                 .init(
-                    expectedID: "ntf_b",
+                    expectedID: "all",
                     result: .failure(.transport(code: "partial"))
                 )
             ]
@@ -240,7 +235,7 @@ final class NotificationInboxStoreTests: XCTestCase {
         store.loadMore()
         await waitUntil { store.items.count == 3 && store.phase == .ready }
 
-        store.markAllLoadedRead()
+        store.markAllRead()
         await waitUntil { !store.isMarkingAll && store.actionFailure != nil }
 
         XCTAssertEqual(store.items, [canonicalA, initialB, initialC])
@@ -387,6 +382,8 @@ private actor NotificationServiceStub: CoreNotificationServing {
         if script.delay > 0 { try await Task.sleep(nanoseconds: script.delay) }
         return try script.result.get()
     }
+
+    func markAllRead() async throws { try await markRead(notificationID: "all") }
 
     func markRead(notificationID: String) async throws {
         recordedMarks.append(notificationID)

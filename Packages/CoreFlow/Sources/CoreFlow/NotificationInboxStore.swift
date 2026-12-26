@@ -59,7 +59,7 @@ public final class NotificationInboxStore: ObservableObject {
     }
 
     public func loadMore() {
-        guard !isPageBusy, hasMore, actorID != nil else { return }
+        guard !isPageBusy, !isMarkingAll, mutatingIDs.isEmpty, hasMore, actorID != nil else { return }
         phase = .loadingMore
         fetchPage(
             loadedPageCount + 1,
@@ -132,60 +132,38 @@ public final class NotificationInboxStore: ObservableObject {
         mutationTasks[notificationID] = task
     }
 
-    public func markAllLoadedRead() {
-        let unreadIDs = items.filter { !$0.isRead }.map(\.id)
-        guard actorID != nil,
-              !isMarkingAll,
-              mutatingIDs.isEmpty,
-              !unreadIDs.isEmpty else {
-            return
-        }
-
-        let snapshot = items
-        let unreadSnapshot = unreadCount
-        let pageCountSnapshot = max(1, loadedPageCount)
+    public func markAllRead() {
+        guard actorID != nil, !isMarkingAll, !isPageBusy,
+              mutatingIDs.isEmpty, unreadCount > 0 else { return }
+        let pageCount = max(1, loadedPageCount)
         let currentScope = scopeID
-        for index in items.indices where !items[index].isRead {
-            items[index].isRead = true
-        }
-        unreadCount = max(0, unreadCount - unreadIDs.count)
-        mutatingIDs = Set(unreadIDs)
         isMarkingAll = true
         actionFailure = nil
 
         operationTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled, self.scopeID == currentScope else { return }
             var mutationError: NotificationInboxError?
-            for notificationID in unreadIDs {
-                do {
-                    try await service.markRead(notificationID: notificationID)
-                } catch {
-                    mutationError = Self.map(error)
-                    break
-                }
+            do {
+                try await service.markAllRead()
+            } catch {
+                mutationError = Self.map(error)
             }
-            guard scopeID == currentScope else { return }
+            guard scopeID == currentScope, !Task.isCancelled else { return }
 
-            if let mutationError {
-                items = snapshot
-                unreadCount = unreadSnapshot
-                actionFailure = NotificationActionFailure(
-                    operation: .markAllRead,
-                    error: mutationError
-                )
-                do {
-                    try await reconcileLoadedPages(
-                        count: pageCountSnapshot,
-                        scope: currentScope
-                    )
-                } catch {
-                    // Keep the exact pre-mutation snapshot and original action error.
+            // Even a lost reply can have committed. Only a new user action may
+            // take another snapshot. A refresh must never mark a later arrival.
+            do {
+                try await reconcileLoadedPages(count: pageCount, scope: currentScope)
+                guard scopeID == currentScope, !Task.isCancelled else { return }
+                phase = items.isEmpty ? .empty : .ready
+                if let mutationError {
+                    actionFailure = .init(operation: .markAllRead, error: mutationError)
                 }
+            } catch {
+                guard scopeID == currentScope, !Task.isCancelled else { return }
+                phase = .failed(operation: .load, error: Self.map(error))
             }
-            guard scopeID == currentScope else { return }
-            mutatingIDs = []
             isMarkingAll = false
-            phase = items.isEmpty ? .empty : .ready
         }
     }
 
@@ -195,7 +173,7 @@ public final class NotificationInboxStore: ObservableObject {
             case .markRead(let id):
                 markRead(notificationID: id)
             case .markAllRead:
-                markAllLoadedRead()
+                markAllRead()
             case .load, .loadMore:
                 break
             }

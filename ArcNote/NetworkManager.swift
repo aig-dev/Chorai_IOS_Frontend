@@ -2027,6 +2027,15 @@ extension NetworkManager {
         )
     }
 
+    func markAllNotificationsRead() -> AnyPublisher<SuccessResponse, NetworkError> {
+        request(
+            endpoint: APIEnvironment.readAllNotificationsPath,
+            method: .patch,
+            responseType: SuccessResponse.self,
+            presentsError: false
+        )
+    }
+
     func markNotificationRead(
         notificationId: String,
         presentsError: Bool = true

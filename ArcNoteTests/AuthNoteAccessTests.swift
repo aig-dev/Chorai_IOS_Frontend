@@ -55,6 +55,45 @@ final class AuthNoteAccessTests: XCTestCase {
 }
 
 @MainActor
+final class IsolatedInboxHandoffTests: XCTestCase {
+    func testFirstPageCanMarkEveryVisibleNotificationAndReceiveWebUpdates() async throws {
+        struct Fixture: Decodable {
+            let origin, phone, password, account_id, asset_id, unread: String
+        }
+        guard let path = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_INBOX_FIXTURE"] else {
+            throw XCTSkip("Requires a disposable local inbox")
+        }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        guard let url = APIEnvironment.normalizedBaseURL(from: fixture.origin),
+              url.host == "127.0.0.1", url.port != nil, fixture.account_id == "act_editor_owner",
+              APIConfiguration.baseURL == fixture.origin else { return XCTFail("Expected isolated origin") }
+        let auth = AuthManager.shared
+        auth.invalidateLocalSession()
+        defer { auth.invalidateLocalSession() }
+        _ = try await NetworkManager.firstValue(auth.login(identifier: fixture.phone, password: fixture.password))
+        guard auth.canEnterProduct, auth.currentUser?.id == fixture.account_id else {
+            return XCTFail("Expected the isolated inbox owner")
+        }
+        let store = NotificationInboxStore(service: NetworkNotificationService())
+        store.load(actorID: fixture.account_id)
+        let deadline = ContinuousClock.now + .seconds(25)
+        while store.phase == .loading && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(store.phase, .ready)
+        XCTAssertTrue(store.hasMore)
+        XCTAssertEqual(store.items.count, 20)
+        XCTAssertEqual(store.unreadCount, Int(fixture.unread))
+        XCTAssertEqual(store.items.first?.target, .asset(fixture.asset_id))
+        if store.unreadCount > 0 {
+            store.markAllRead()
+            while store.isMarkingAll && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        XCTAssertEqual(store.unreadCount, 0)
+        XCTAssertNil(store.actionFailure)
+        XCTAssertTrue(store.items.allSatisfy(\.isRead))
+    }
+}
+
+@MainActor
 final class IsolatedAccountDeletionTests: XCTestCase {
     func testPrivateBetaSignupAndDeviceRegistrationAgainstIsolatedGo() async throws {
         struct Fixture: Decodable {

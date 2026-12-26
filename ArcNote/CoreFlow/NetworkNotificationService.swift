@@ -59,10 +59,12 @@ struct NotificationInboxResponse: Codable {
 
 struct NetworkNotificationService: CoreNotificationServing, Sendable {
     private let network: NetworkManager
+    private let currentSession: @MainActor @Sendable () -> Bool
 
     @MainActor
     init(network: NetworkManager = .shared) {
         self.network = network
+        self.currentSession = network.captureSessionCheck()
     }
 
     func notifications(page: Int, perPage: Int) async throws -> NotificationPage {
@@ -78,6 +80,13 @@ struct NetworkNotificationService: CoreNotificationServing, Sendable {
             )
         }
         return try Self.map(response: response)
+    }
+
+    func markAllRead() async throws {
+        let response = try await firstValue(network.markAllNotificationsRead())
+        guard response.success else {
+            throw NotificationInboxError.transport(code: "notification_mark_all_rejected")
+        }
     }
 
     func markRead(notificationID: String) async throws {
@@ -133,9 +142,13 @@ struct NetworkNotificationService: CoreNotificationServing, Sendable {
         _ publisher: @autoclosure @MainActor @Sendable () -> AnyPublisher<T, NetworkError>
     ) async throws -> T {
         do {
+            try Task.checkCancellation()
+            guard currentSession() else { throw NetworkError.unauthorized }
             guard let value = try await NetworkManager.firstValue(publisher()) else {
                 throw NotificationInboxError.transport(code: "empty_response")
             }
+            try Task.checkCancellation()
+            guard currentSession() else { throw NetworkError.unauthorized }
             return value
         } catch let error as NotificationInboxError {
             throw error

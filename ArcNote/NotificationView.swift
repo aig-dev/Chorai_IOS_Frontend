@@ -11,7 +11,7 @@ struct NotificationView: View {
     @State private var selectedAssetID: String?
     @State private var selectedLegacyID: String?
     @State private var pendingNotificationID: String?
-    @State private var hasLoaded = false
+    @Environment(\.scenePhase) private var scenePhase
 
     private let actorID: String?
     private let usesFixtureDestinations: Bool
@@ -95,12 +95,9 @@ struct NotificationView: View {
                 NotificationDetailView(notification: notification)
             }
         }
-        .onAppear {
-            guard !hasLoaded else { return }
-            hasLoaded = true
-            store.load(
-                actorID: actorID ?? AuthManager.shared.currentUser?.id ?? ""
-            )
+        .onAppear { refreshInbox() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { refreshInbox() }
         }
         .onChange(of: store.mutatingIDs) { mutatingIDs in
             guard let pendingNotificationID,
@@ -112,6 +109,11 @@ struct NotificationView: View {
                 completePendingNavigation()
             }
         }
+    }
+
+    private func refreshInbox() {
+        guard !store.isMarkingAll, store.mutatingIDs.isEmpty, pendingNotificationID == nil else { return }
+        store.load(actorID: actorID ?? AuthManager.shared.currentUser?.id ?? "")
     }
 
     private var actorDestinationPresented: Binding<Bool> {
@@ -150,7 +152,7 @@ struct NotificationView: View {
             .pickerStyle(.segmented)
             .frame(minHeight: 44)
 
-            Button { store.markAllLoadedRead() } label: {
+            Button { store.markAllRead() } label: {
                 Text(store.isMarkingAll ? "Reading…" : "Read All")
                     .font(.subheadline.weight(.medium))
                     .frame(minWidth: 72, minHeight: 44)

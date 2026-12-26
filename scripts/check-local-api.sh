@@ -34,6 +34,13 @@ case "$part" in
     suite=IsolatedAccountDeletionTests
     expected=2
     ;;
+  inbox)
+    export TEST_RUNNER_CHORAI_UI_TEST_INBOX_FIXTURE="$dir/inbox.json"
+    suite=IsolatedInboxHandoffTests
+    expected=1
+    bundleID=inbox
+    [[ ! -e "$dir/inbox.xcresult" ]] || bundleID=inbox-verified
+    ;;
   editor)
     export TEST_RUNNER_CHORAI_UI_TEST_EDITOR_FIXTURE="$dir/editor.json"
     suite=IsolatedEditorHandoffTests
@@ -41,7 +48,7 @@ case "$part" in
     ;;
   *) exit 2 ;;
 esac
-bundle="$dir/$part.xcresult"
+bundle="$dir/${bundleID:-$part}.xcresult"
 result=0
 xcodebuild -quiet test -project ArcNote.xcodeproj -scheme ArcNoteTests \
   -parallel-testing-enabled NO -destination "platform=iOS Simulator,id=$IOS_DEVICE" \

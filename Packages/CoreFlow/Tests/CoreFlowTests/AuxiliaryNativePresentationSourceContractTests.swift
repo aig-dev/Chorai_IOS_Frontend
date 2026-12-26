@@ -38,7 +38,7 @@ final class AuxiliaryNativePresentationSourceContractTests: XCTestCase {
         for filter in ["all", "unread", "activity", "system"] {
             XCTAssertTrue(inbox.contains("NotificationFilter.\(filter)"))
         }
-        XCTAssertTrue(inbox.contains("store.markAllLoadedRead()"))
+        XCTAssertTrue(inbox.contains("store.markAllRead()"))
         XCTAssertTrue(inbox.contains("!store.mutatingIDs.contains(notification.id)"))
         XCTAssertTrue(inbox.contains("store.markRead(notificationID: notification.id)"))
         XCTAssertTrue(inbox.contains("guard store.actionFailure == nil,"))

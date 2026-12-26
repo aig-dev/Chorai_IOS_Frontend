@@ -1934,6 +1934,11 @@ private actor NotificationInboxFixtureService: CoreNotificationServing {
         )
     }
 
+    func markAllRead() async throws {
+        if mode == .markReadFailure { throw NotificationInboxError.transport(code: "fixture_mark_all") }
+        readIDs.formUnion(Self.fixtureItems.map(\.id))
+    }
+
     func markRead(notificationID: String) async throws {
         if mode == .markReadFailure {
             throw NotificationInboxError.transport(code: "fixture_mark_read")
