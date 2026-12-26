@@ -1381,6 +1381,21 @@ private final class ChatVisibilityFixtureService:
     @Published private(set) var retrySubscriptionCount = 0
     private var hasPostCutoffMessage = false
     private var sentMessages: [APIChatMessage] = []
+    private var savedReplyID: String?
+
+    func chatSourceCards(_ ids: [String], actorID: String) async throws -> [ChatSourceCard] {
+        [ChatSourceCard(asset_id: "note1", schema_type: "NOTE", current_version_id: "new",
+                        owner_actor_id: humanActorID, viewer_state: .init(is_mine: true),
+                        title: "Pricing plans", content: "")]
+    }
+
+    func saveChatNote(conversation: String, message: String, actorID: String) async throws -> String {
+        guard conversation == conversationID, message == "answer", actorID == humanActorID else { throw NetworkError.forbidden }
+        savedReplyID = "saved"
+        return "saved"
+    }
+
+    func verifyChatNote(_ id: String, actorID: String) async throws { throw NetworkError.notFound }
     private let conversationSubject:
         CurrentValueSubject<ConversationsResponse, Never>
 
@@ -1481,7 +1496,17 @@ private final class ChatVisibilityFixtureService:
                 referencedAssetId: "ast_fixture_note",
                 isFromCurrentUser: false
             )
-            let allMessages = olderMessages + [attachmentMessage] + sentMessages
+            var allMessages = olderMessages + [attachmentMessage] + sentMessages
+            if ProcessInfo.processInfo.environment["CHORAI_UI_TEST_CHAT_SOURCES"] == "1" {
+                var reply = APIChatMessage(id: "answer", content: "Both ideas are in your pricing notes.",
+                    senderId: "partner_" + humanActorID, receiverId: humanActorID,
+                    createdAt: "2020-01-01T00:01:30Z", messageType: "text", isFromCurrentUser: false,
+                    conversationID: conversationID, sourceType: "AGENT_REACTIVE")
+                reply.savedNoteID = savedReplyID
+                reply.agentMeta = .init(capability_calls: [.init(capability_id: "note.search", status: "SUCCEEDED",
+                    note_sources: [.init(asset_id: "note1", version_id: "old"), .init(asset_id: "gone", version_id: "old")])])
+                allMessages = [reply]
+            }
             let lowerBound = min((page - 1) * perPage, allMessages.count)
             let upperBound = min(lowerBound + perPage, allMessages.count)
             return Just(

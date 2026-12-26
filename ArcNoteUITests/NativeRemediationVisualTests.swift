@@ -197,6 +197,34 @@ final class NativeRemediationVisualTests: XCTestCase {
         ready("spark.card.fixture-spark-nia")
     }
 
+    func testChatSourcesAndPrivateNoteUseTheExistingBubble() {
+        launch(["--ui-test-chat-visibility"], environment: ["CHORAI_UI_TEST_CHAT_SOURCES": "1"])
+        tap("chat.fixture.open-attachment-list")
+        tap("chat.conversation.conversation_attachment")
+        let source = app.buttons["chat.source.answer.0"]
+        XCTAssertTrue(source.waitForExistence(timeout: 8))
+        XCTAssertTrue(source.label.contains("Updated"))
+        XCTAssertTrue(source.label.contains("Pricing plans"))
+        XCTAssertFalse(app.buttons["chat.source.answer.1"].isEnabled)
+        capture("chat-note-sources")
+        let text = element("chat.message.text.answer")
+        text.press(forDuration: 0.8)
+        let save = app.buttons["Save as private note"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+        text.press(forDuration: 0.8)
+        let open = app.buttons["Open saved note"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        XCTAssertTrue(app.alerts["Chat"].waitForExistence(timeout: 5))
+        app.alerts.buttons["OK"].tap()
+        source.tap()
+        XCTAssertTrue(app.alerts["Chat"].waitForExistence(timeout: 5))
+        app.alerts.buttons["OK"].tap()
+        XCTAssertFalse(source.isEnabled)
+    }
+
     func testChatComposerKeepsNativeKeyboardAndReadableSendAction() {
         launch(["--ui-test-chat-visibility"])
         tap("chat.fixture.open-attachment-list")

@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-12-27 — Chat receipts
+
+Added source links, updated and unavailable states, long-press save and verified reopen to the native conversation. A simulator and Chromium exercised one conversation against a local API with a controlled answer, including a repeated save, source changes and processing withdrawal. The Merge rail test now checks measured bounds on the New note button across indentation changes.
+
 ## 2026-12-26 — Library across devices
 
 Checked 205 owned notes in server order through the Web and simulator search paths. Replaced the 200-note selector for owned search only. Applied same-token metadata without touching content or edit times. Tested concurrent saves in both orders and restart recovery using separate Web and CoreFlow processes.

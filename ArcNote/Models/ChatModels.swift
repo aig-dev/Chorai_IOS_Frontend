@@ -28,6 +28,9 @@ struct ChatClearReceipt: Codable, Sendable {
 
 @MainActor
 protocol ChatDetailFetching {
+    func chatSourceCards(_ ids: [String], actorID: String) async throws -> [ChatSourceCard]
+    func saveChatNote(conversation: String, message: String, actorID: String) async throws -> String
+    func verifyChatNote(_ id: String, actorID: String) async throws
     func clearHistory(_ command: ChatClearCommand) async throws -> ChatClearReceipt
     func getConversationDetail(
         conversationId: String
@@ -300,6 +303,8 @@ struct APIChatMessage: Codable, Identifiable {
     let conversationID: String?
     let idempotencyKey: String?
     let sourceType: String?
+    var agentMeta: ChatNoteEvidence?
+    var savedNoteID: String?
     
     enum CodingKeys: String, CodingKey {
         case id = "message_id"
@@ -312,6 +317,8 @@ struct APIChatMessage: Codable, Identifiable {
         case conversationID = "conversation_id"
         case idempotencyKey = "idempotency_key"
         case sourceType = "source_type"
+        case agentMeta = "agent_meta"
+        case savedNoteID = "saved_note_id"
     }
     
     // 普通初始化方法
@@ -342,6 +349,8 @@ struct APIChatMessage: Codable, Identifiable {
         conversationID = try container.decodeIfPresent(String.self, forKey: .conversationID)
         idempotencyKey = try container.decodeIfPresent(String.self, forKey: .idempotencyKey)
         sourceType = try container.decodeIfPresent(String.self, forKey: .sourceType)
+        agentMeta = try? container.decodeIfPresent(ChatNoteEvidence.self, forKey: .agentMeta)
+        savedNoteID = try? container.decodeIfPresent(String.self, forKey: .savedNoteID)
         
         // 这里需要根据当前用户ID来判断，暂时设为false，在ChatDetailManager中处理
         isFromCurrentUser = false
@@ -368,6 +377,11 @@ class ChatDetailManager: ObservableObject {
     @Published private(set) var pendingClear: ChatClearCommand?
     @Published private(set) var isClearing = false
     @Published private(set) var clearError: String?
+    @Published var noteActionError: String?
+    @Published private(set) var activeNoteAction: String?
+    private var sourceHydration: Task<Void, Never>?
+    private var sourceCards: [String: ChatSourceCard] = [:]
+    private var confirmedDuringRead: [String: String] = [:]
     private var historyVersion = 0
 
     var requiresAIConsent: Bool {
@@ -538,6 +552,7 @@ class ChatDetailManager: ObservableObject {
         // Invalidate identities before canceling: cancellation may synchronously
         // call a transport, and an already enqueued callback may still arrive.
         conversationEpoch = UUID()
+        retireNoteActions()
         isClearing = false
         pendingClear = nil
         clearError = nil
@@ -657,6 +672,7 @@ class ChatDetailManager: ObservableObject {
         }
         // A page already on the main queue must not restore the old boundary.
         historyVersion &+= 1
+        retireNoteActions()
         messageRequestID = nil
         messageCancellable?.cancel()
         hydrationRequestID = nil
@@ -685,6 +701,10 @@ class ChatDetailManager: ObservableObject {
         let epoch = conversationEpoch
         let requestID = UUID()
         messageRequestID = requestID
+        confirmedDuringRead.removeAll()
+        sourceHydration?.cancel()
+        sourceCards.removeAll()
+        refreshMessagePresentation()
         refreshPending = false
         hydrationRequestID = nil
         hydrationCancellable?.cancel()
@@ -740,8 +760,14 @@ class ChatDetailManager: ObservableObject {
                     guard let self, self.conversationEpoch == epoch,
                           self.messageRequestID == requestID,
                           !self.refreshPending else { return }
-                    self.canonicalMessages = response.messages
+                    guard response.success else { return }
+                    self.canonicalMessages = response.messages.map { message in
+                        var item = message
+                        if let saved = self.confirmedDuringRead[message.id] { item.savedNoteID = saved }
+                        return item
+                    }
                     self.publishVisibleMessages()
+                    self.hydrateChatSources(conversation: conversationId)
                     self.hydrateReferencedNotes()
                 }
             )
@@ -1139,7 +1165,14 @@ class ChatDetailManager: ObservableObject {
                 avatarURL: isFromMe
                     ? currentUserAvatarURL
                     : (conversation?.partner.avatarUrl ?? participantAvatarURL),
-                attachedNotes: message.attachedCards.isEmpty ? nil : message.attachedCards
+                attachedNotes: message.attachedCards.isEmpty ? nil : message.attachedCards,
+                noteAction: message.noteAction(viewer: userId, conversation: eventConversationID ?? ""),
+                sources: message.sources(viewer: userId, conversation: eventConversationID ?? "").map { ref in
+                    let current = sourceCards[ref.asset_id]
+                    let text = current?.preview(for: userId)
+                    return ChatNoteSource(id: ref.asset_id, preview: text,
+                                          changed: text != nil && current?.current_version_id != ref.version_id)
+                }
             )
         }
     }
@@ -1170,6 +1203,75 @@ class ChatDetailManager: ObservableObject {
         visibleMessageDates = visible.map(\.date)
         messages = visible.map(\.message)
         refreshMessagePresentation()
+    }
+
+    private func retireNoteActions() {
+        sourceHydration?.cancel()
+        sourceHydration = nil
+        sourceCards.removeAll()
+        confirmedDuringRead.removeAll()
+        activeNoteAction = nil
+        noteActionError = nil
+    }
+
+    private func hydrateChatSources(conversation: String) {
+        let ids = Set(messages.flatMap { $0.sources(viewer: humanActorID, conversation: conversation).map(\.asset_id) })
+        guard !ids.isEmpty else { return }
+        let epoch = conversationEpoch
+        sourceHydration = Task { [weak self, fetcher, humanActorID] in
+            guard let cards = try? await fetcher.chatSourceCards(ids.sorted(), actorID: humanActorID),
+                  !Task.isCancelled, let self, self.conversationEpoch == epoch else { return }
+            self.sourceCards = Dictionary(cards.compactMap { card in
+                guard ids.contains(card.asset_id), card.preview(for: humanActorID) != nil else { return nil }
+                return (card.asset_id, card)
+            }, uniquingKeysWith: { first, _ in first })
+            self.refreshMessagePresentation()
+        }
+    }
+
+    func saveNote(messageID: String) async {
+        guard !sessionRetired, !isClearing, activeNoteAction == nil, let conversation = eventConversationID,
+              displayMessages.contains(where: { $0.id == messageID && $0.noteAction == .save }) else { return }
+        let epoch = conversationEpoch, version = historyVersion
+        activeNoteAction = messageID
+        noteActionError = nil
+        defer { if epoch == conversationEpoch && version == historyVersion { activeNoteAction = nil } }
+        do {
+            let id = try await fetcher.saveChatNote(conversation: conversation, message: messageID, actorID: humanActorID)
+            guard epoch == conversationEpoch, version == historyVersion, ChatNoteEvidence.valid(id),
+                  let index = canonicalMessages.firstIndex(where: { $0.id == messageID }) else { return }
+            if messageRequestID != nil { confirmedDuringRead[messageID] = id }
+            canonicalMessages[index].savedNoteID = id
+            publishVisibleMessages()
+        } catch {
+            guard epoch == conversationEpoch, version == historyVersion else { return }
+            let status = (error as? NetworkError)?.cardReadStatus
+            noteActionError = [400, 401, 403, 404, 409, 410].contains(status ?? 0)
+                ? "This message or its note is unavailable. Refresh to check access."
+                : "Couldn’t confirm the save. Try again to check the same note."
+        }
+    }
+
+    func mayOpenNote(_ id: String, messageID: String) async -> Bool {
+        func linked() -> Bool {
+            guard !sessionRetired, !isClearing, let message = displayMessages.first(where: { $0.id == messageID }) else { return false }
+            return message.noteAction == .open(id) || message.sources.contains(where: { $0.id == id && $0.preview != nil })
+        }
+        guard activeNoteAction == nil, linked() else { return false }
+        let epoch = conversationEpoch, version = historyVersion
+        activeNoteAction = messageID
+        noteActionError = nil
+        defer { if epoch == conversationEpoch && version == historyVersion { activeNoteAction = nil } }
+        do {
+            try await fetcher.verifyChatNote(id, actorID: humanActorID)
+            return epoch == conversationEpoch && version == historyVersion && linked()
+        } catch {
+            guard epoch == conversationEpoch, version == historyVersion else { return false }
+            sourceCards.removeValue(forKey: id)
+            refreshMessagePresentation()
+            noteActionError = "This note is unavailable. Refresh to check access."
+            return false
+        }
     }
 
     private func hydrateReferencedNotes() {

@@ -171,6 +171,31 @@ public final class NoteLibraryStore: ObservableObject {
         if epoch == generation, status != state { status = state }
     }
 
+    /// A chat receipt identifies a past read. Require a current owner-only read before
+    /// navigating, even when a cached copy exists. Do not replace a local edit.
+    public func refreshForOpening(assetID: String, scope expected: NoteStoreScope) async throws {
+        let (store, epoch) = try await context(expected)
+        guard cloudEnabled, let service else { throw NoteLocalStoreError.noteNotFound }
+        let local = try await store.note(serverAssetID: assetID)
+        try check(epoch)
+        let remote = try await service.detail(assetID: assetID)
+        try Task.checkCancellation()
+        try check(epoch)
+        guard cloudEnabled, remote.assetID == assetID, remote.lifecycle == .active else {
+            throw NoteLocalStoreError.noteNotFound
+        }
+        if local?.baseSyncToken != remote.syncToken || local?.syncIssue == "remote_unavailable" || local?.syncIssue == "permission_denied" {
+            let changed = try await store.applyRemote(remote, localID: local?.localID, expectedGeneration: local?.generation)
+            try check(epoch)
+            if let changed { publish([changed]) }
+        }
+        let current = try await store.note(serverAssetID: assetID)
+        try check(epoch)
+        guard cloudEnabled, current?.baseSyncToken == remote.syncToken, current?.desiredLifecycle == .active else {
+            throw NoteLocalStoreError.staleGeneration
+        }
+    }
+
     public func open(identifier: String, scope expectedScope: NoteStoreScope? = nil) async throws -> OfflineNote {
         try Task.checkCancellation()
         let (store, epoch) = try await context(expectedScope)

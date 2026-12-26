@@ -62,12 +62,10 @@ final class MergeTaskRailSourceContractTests: XCTestCase {
         XCTAssertTrue(
             anchor.contains("struct MergeTaskRailAnchorPreferenceKey")
         )
-        XCTAssertTrue(
-            home.contains(
-                ".anchorPreference(\n"
-                    + "                                key: MergeTaskRailAnchorPreferenceKey.self"
-            )
-        )
+        let newNote = try XCTUnwrap(home.range(of: #"Label("New note", systemImage: "square.and.pencil")"#))
+        let identifier = try XCTUnwrap(home[newNote.upperBound...].range(of: #".accessibilityIdentifier("note.create")"#))
+        let modifiers = home[newNote.upperBound..<identifier.lowerBound].filter { !$0.isWhitespace }
+        XCTAssertTrue(modifiers.contains(".anchorPreference(key:MergeTaskRailAnchorPreferenceKey.self,value:.bounds,transform:{$0})"))
         XCTAssertTrue(rail.contains("MergeTaskRailAnchorStore()"))
         XCTAssertTrue(
             rail.contains("static let noteClearance: CGFloat = 12")

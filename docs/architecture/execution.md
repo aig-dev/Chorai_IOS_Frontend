@@ -70,6 +70,12 @@ reuses its revision, instruction and key, checks the server readback and
 adopts only a change to the first media reference. Ordinary NOTE editing
 and committed downloads keep their existing ownership.
 
+## Sources and explicit private notes in chat
+
+A complete server message may contain successful note.get or note.search reads. Only the addressed owner sees current source previews. Version comparisons use asset versions. A missing, unowned or trashed note stays unavailable. Opening does a fresh owner-only sync read before entering the existing editor. A conflicting local edit stays recoverable.
+
+Long-press the message text to save your own text or an eligible delivered reply. The request contains only the conversation and message path. Repeating it after a lost acknowledgement uses the same server identity. A verified receipt or the owner's current history supplies Open saved note. Chat retirement and account changes discard in-flight previews and decisions.
+
 ## Account AI decisions and conversation history
 
 2026-12-15. Settings → AI processing, new Chora sends, Spark triggers and text

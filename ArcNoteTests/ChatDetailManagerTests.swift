@@ -5,6 +5,73 @@ import CoreFlow
 
 @MainActor
 final class ChatDetailManagerTests: XCTestCase {
+    private func noteReply() throws -> APIChatMessage {
+        let wire = #"""
+        {"conversation_id":"chat","message_id":"answer","source_type":"AGENT_REACTIVE","content":"plain text ast_fake",
+         "created_at":"2026-12-25T18:15:00Z","message_type":"text","sender_actor_id":"agent","receiver_actor_id":"human",
+         "saved_note_id":"saved","agent_meta":{"capability_calls":[
+          {"status":"FAILED","capability_id":"note.search","note_sources":[{"asset_id":"bad","version_id":"x"}]},
+          {"status":"SUCCEEDED","capability_id":"note.search","note_sources":[{"asset_id":"a","version_id":"v1"},{"asset_id":"gone","version_id":"v2"}]},
+          {"status":"SUCCEEDED","capability_id":"note.get","note_sources":[{"asset_id":"a","version_id":"v1"},{"asset_id":"../no","version_id":"x"}]},
+          {"status":"SUCCEEDED","capability_id":"other","note_sources":[{"asset_id":"unread","version_id":"x"}]}
+         ]}}
+        """#
+        return try JSONDecoder().decode(APIChatMessage.self, from: Data(wire.utf8))
+    }
+
+    func testHistoryRetainsThePrivateNoteAndReadReceipts() throws {
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(noteReply())) as? [String: Any])
+        XCTAssertEqual(object["saved_note_id"] as? String, "saved")
+        XCTAssertNotNil(object["agent_meta"])
+    }
+
+    func testOnlyCurrentOwnerReadReceiptsAndActiveMessagesCanBeOpenedOrSaved() async throws {
+        var reply = try noteReply()
+        XCTAssertEqual(reply.noteAction(viewer: "human", conversation: "chat"), .open("saved"))
+        XCTAssertNil(reply.noteAction(viewer: "other", conversation: "chat"))
+        XCTAssertTrue(reply.sources(viewer: "other", conversation: "chat").isEmpty)
+        XCTAssertTrue(reply.sources(viewer: "human", conversation: "elsewhere").isEmpty)
+        XCTAssertEqual(reply.sources(viewer: "human", conversation: "chat").map(\.asset_id), ["a", "gone"])
+        reply.savedNoteID = nil
+        let own = APIChatMessage(id: "mine", content: "question", senderId: "human", receiverId: "agent",
+            createdAt: reply.createdAt, messageType: "text", isFromCurrentUser: true, conversationID: "chat", sourceType: "HUMAN")
+        let fetcher = ControlledChatFetcher()
+        fetcher.sourceCards = [
+            .init(asset_id: "a", schema_type: "NOTE", current_version_id: "v4", owner_actor_id: "human",
+                  viewer_state: .init(is_mine: true), title: "", content: "current"),
+            .init(asset_id: "gone", schema_type: "NOTE", current_version_id: "v2", owner_actor_id: "other",
+                  viewer_state: .init(is_mine: true), title: "blocked", content: "private"),
+        ]
+        let manager = ChatDetailManager(humanActorID: "human", fetcher: fetcher, sendPersistence: makeSendStore())
+        manager.loadMessages(conversationId: "chat")
+        fetcher.finishPage([own, reply])
+        await drainDelivery()
+        await drainDelivery()
+        XCTAssertEqual(manager.displayMessages.first?.noteAction, .save)
+        XCTAssertEqual(manager.displayMessages.last?.sources, [
+            .init(id: "a", preview: "current", changed: true), .init(id: "gone", preview: nil, changed: false)
+        ])
+        fetcher.permitted = ["a", "gone"]
+        let allowed = await manager.mayOpenNote("a", messageID: "answer")
+        let hidden = await manager.mayOpenNote("gone", messageID: "answer")
+        XCTAssertTrue(allowed)
+        XCTAssertFalse(hidden)
+        fetcher.permitted = []
+        let denied = await manager.mayOpenNote("a", messageID: "answer")
+        XCTAssertFalse(denied)
+        XCTAssertNil(manager.displayMessages.last?.sources.first?.preview)
+        await manager.saveNote(messageID: "not-a-message")
+        await manager.saveNote(messageID: "answer")
+        await manager.saveNote(messageID: "answer")
+        XCTAssertEqual(fetcher.saves, ["answer"])
+        XCTAssertEqual(manager.displayMessages.last?.noteAction, .open("saved"))
+        fetcher.saveHook = { NotificationCenter.default.post(name: .cardReadSessionDidChange, object: nil) }
+        await manager.saveNote(messageID: "mine")
+        XCTAssertEqual(fetcher.saves, ["answer", "mine"])
+        XCTAssertTrue(manager.displayMessages.isEmpty)
+        XCTAssertNil(manager.noteActionError)
+    }
+
     func testLateFailureAfterOtherViewAcknowledgedRetriesOriginalIdentity() async throws {
         let store = makeSendStore()
         let firstFetcher = ControlledChatFetcher()
@@ -707,6 +774,25 @@ private final class ControlledChatFetcher: ChatDetailFetching {
     var sendRequests: [SendMessageRequest] = []
     var retries: [PassthroughSubject<AgentReplyRetryResponse, NetworkError>] = []
     var onStream: (() -> Void)?
+    var saves: [String] = []
+    var savedID = "saved"
+    var saveHook: (() -> Void)?
+    var sourceCards: [ChatSourceCard] = []
+    var permitted: Set<String> = []
+    func chatSourceCards(_ ids: [String], actorID: String) async throws -> [ChatSourceCard] { sourceCards }
+    func saveChatNote(conversation: String, message: String, actorID: String) async throws -> String {
+        saves.append(message)
+        saveHook?()
+        return savedID
+    }
+    func verifyChatNote(_ id: String, actorID: String) async throws {
+        if !permitted.contains(id) { throw NetworkError.forbidden }
+    }
+    func finishPage(_ items: [APIChatMessage]) {
+        let page = ChatPagination(page: 1, perPage: 20, total: items.count, pages: 1, hasNext: false, hasPrev: false)
+        messageReads.last?.subject.send(.init(success: true, data: .init(items: items, pagination: page)))
+        messageReads.last?.subject.send(completion: .finished)
+    }
     var clears: [ChatClearCommand] = []
     var clearResult: Result<ChatClearReceipt, NetworkError> = .failure(.timeout)
 
@@ -760,4 +846,76 @@ private struct FailingChatSendPersistence: ChatSendAttemptPersisting {
     func load(actorID: String, conversationID: String) throws -> ChatSendAttempt? { nil }
     func save(_ attempt: ChatSendAttempt, replacing expected: ChatSendAttempt?) throws { throw ChatSendPersistenceError.writeFailed }
     func remove(_ expected: ChatSendAttempt) throws { throw ChatSendPersistenceError.writeFailed }
+}
+
+@MainActor
+final class IsolatedChatHandoffTests: XCTestCase {
+    func testCompleteReplyOpensCurrentOwnerNotesAndSavesOnlyOnRequest() async throws {
+        struct Fixture: Decodable { let origin, email, password, conversation, query, answer, primary, secondary: String }
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["CHORAI_UI_TEST_CHAT_FIXTURE"], let step = env["CHORAI_UI_TEST_CHAT_STEP"] else {
+            throw XCTSkip("Requires the local chat worker and Web handoff")
+        }
+        let f = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        guard let url = APIEnvironment.normalizedBaseURL(from: f.origin), url.host == "127.0.0.1", url.port != nil,
+              APIConfiguration.baseURL == f.origin, f.email == "owner@example.invalid" else {
+            return XCTFail("Expected isolated chat origin")
+        }
+        let auth = AuthManager.shared
+        auth.invalidateLocalSession()
+        defer { auth.invalidateLocalSession() }
+        _ = try await NetworkManager.firstValue(auth.login(identifier: f.email, password: f.password))
+        guard auth.canEnterProduct, auth.currentUser?.id == "act_editor_owner" else { return XCTFail("chat login") }
+        await LocalNotesController.shared.refreshAccess().value
+        let manager = ChatDetailManager()
+        defer { manager.stopConversationEvents() }
+        manager.loadConversationDetail(conversationId: f.conversation)
+        let deadline = ContinuousClock.now + .seconds(35)
+        func waitUntil(_ condition: () -> Bool) async throws {
+            while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(80)) }
+        }
+        try await waitUntil { !manager.isLoading }
+        guard manager.conversation?.id == f.conversation else { return XCTFail("chat detail") }
+        if step == "chat-ask" {
+            manager.sendMessage(conversationId: f.conversation, content: f.query, attachedNotes: [])
+            try await waitUntil { !manager.isSending }
+            guard manager.sendError == nil else { return XCTFail("chat send") }
+        }
+        try await waitUntil { manager.displayMessages.contains { $0.content == f.answer && $0.sources.first?.preview != nil } }
+        guard let reply = manager.displayMessages.first(where: { $0.content == f.answer }) else { return XCTFail("chat answer") }
+        XCTAssertEqual(manager.displayMessages.filter { $0.content == f.answer }.count, 1)
+        guard reply.sources.map(\.id) == [f.primary, f.secondary], let primary = reply.sources.first,
+              primary.preview != nil else { return XCTFail("chat source") }
+        if step == "chat-changed" {
+            XCTAssertTrue(primary.changed)
+            XCTAssertNil(reply.sources.last?.preview)
+            let unavailable = await manager.mayOpenNote(f.secondary, messageID: reply.id)
+            XCTAssertFalse(unavailable)
+            guard case .open(let saved) = reply.noteAction else { return XCTFail("chat history") }
+            let opened = await manager.mayOpenNote(saved, messageID: reply.id)
+            XCTAssertTrue(opened, "chat open")
+            do {
+                _ = try await NetworkManager.shared.saveChatNote(conversation: f.conversation, message: reply.id, actorID: "act_editor_owner")
+                XCTFail("chat save must recheck authority")
+            } catch let error as NetworkError { XCTAssertTrue([403, 409].contains(error.cardReadStatus ?? 0)) }
+        } else {
+            XCTAssertFalse(primary.changed)
+            XCTAssertNotNil(reply.sources.last?.preview)
+            XCTAssertEqual(reply.noteAction, .save)
+            XCTAssertEqual(manager.displayMessages.first(where: { $0.content == f.query })?.noteAction, .save)
+            let sourceOpened = await manager.mayOpenNote(f.primary, messageID: reply.id)
+            XCTAssertTrue(sourceOpened, "chat open source")
+            if step == "chat-save" {
+                await manager.saveNote(messageID: reply.id)
+                guard case .open(let saved) = manager.displayMessages.first(where: { $0.id == reply.id })?.noteAction else {
+                    return XCTFail("chat save")
+                }
+                let opened = await manager.mayOpenNote(saved, messageID: reply.id)
+                XCTAssertTrue(opened, "chat open saved")
+            }
+        }
+        manager.stopConversationEvents()
+        _ = try await NetworkManager.firstValue(auth.logoutCurrentSession())
+        XCTAssertTrue(manager.displayMessages.isEmpty)
+    }
 }

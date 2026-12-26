@@ -5,7 +5,11 @@ umask 077
 part=$1
 dir=$2
 origin=$3
-[[ $origin =~ ^http://127\.0\.0\.1:[0-9]+$ && -d "$dir" && -f "$dir/session.json" ]] || exit 2
+[[ $origin =~ ^http://127\.0\.0\.1:[0-9]+$ && -d "$dir" ]] || exit 2
+case "$part" in
+  chat-*) [[ -f "$dir/chat.json" ]] || exit 2 ;;
+  *) [[ -f "$dir/session.json" ]] || exit 2 ;;
+esac
 [[ ${IOS_DEVICE:-} =~ ^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$ ]] || {
   echo "Set IOS_DEVICE to a dedicated iPhone simulator UUID" >&2
   exit 2
@@ -40,6 +44,11 @@ case "$part" in
     export TEST_RUNNER_CHORAI_UI_TEST_SIGNUP_FIXTURE="$dir/signup.json"
     suite=IsolatedAccountDeletionTests
     expected=2
+    ;;
+  chat-ask|chat-save|chat-changed)
+    export TEST_RUNNER_CHORAI_UI_TEST_CHAT_FIXTURE="$dir/chat.json" TEST_RUNNER_CHORAI_UI_TEST_CHAT_STEP="$part"
+    suite=IsolatedChatHandoffTests
+    expected=1
     ;;
   library)
     export TEST_RUNNER_CHORAI_UI_TEST_LIBRARY_FIXTURE="$dir/library.json"
@@ -84,7 +93,7 @@ data = json.load(sys.stdin)
 print("Native", sys.argv[1], "tests", data["result"], data["passedTests"], "passed,", data["skippedTests"], "skipped")
 for failure in data.get("testFailures", []):
     text = failure["failureText"]
-    tags = ("handoff downloaded", "handoff ready", "handoff preview", "handoff inserted", "handoff synchronized", "decodingError", "unauthorized", "forbidden", "XCTAssert", "XCTUnwrap", "lacks private beta access", "serverError", "api(statusCode")
+    tags = ("handoff downloaded", "handoff ready", "handoff preview", "handoff inserted", "handoff synchronized", "chat login", "chat detail", "chat history", "chat send", "chat answer", "chat source", "chat save", "chat open", "decodingError", "unauthorized", "forbidden", "XCTAssert", "XCTUnwrap", "lacks private beta access", "serverError", "api(statusCode")
     print(failure["testName"], next((tag for tag in tags if tag in text), "check isolated fixture"))
 if data["result"] != "Passed" or data["passedTests"] != int(sys.argv[2]) or data["skippedTests"]:
     sys.exit(1)' "$part" "$expected"

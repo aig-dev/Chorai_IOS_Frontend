@@ -7,6 +7,10 @@ enum APIEnvironment: String, CaseIterable {
     static let infoDictionaryKey = "ChoraiAPIEnvironment"
     static let overrideEnvironmentKey = "CHORAI_API_BASE_URL"
 
+    static let assetCardsBatchPath = "/api/v1/assets/cards/batch"
+    static func chatPrivateNotePath(_ conversation: String, _ message: String) -> String {
+        "/api/chats/conversations/\(conversation)/messages/\(message)/private-note"
+    }
     static let cardsPath = "/api/cards"
     static func noteCardPath(_ id: String) -> String { "/api/cards/" + id }
     static func noteBackgroundPath(_ id: String) -> String { noteCardPath(id) + "/background" }

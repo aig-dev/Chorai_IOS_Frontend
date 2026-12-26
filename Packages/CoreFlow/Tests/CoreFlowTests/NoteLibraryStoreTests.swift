@@ -10,6 +10,33 @@ final class NoteLibraryStoreTests: XCTestCase {
     override func setUp() async throws { root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
     override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
 
+    func testChatOpenRevalidatesACachedBodyWithoutOverwritingLocalWork() async throws {
+        let service = NoteSyncTestTransport(scope: a)
+        let library = NoteLibraryStore(rootURL: root, service: { _ in service })
+        await library.configure(scope: a, cloudEnabled: true)
+        await service.setRemote(NoteSyncTestTransport.snapshot("note", token: "v1", text: "first"))
+        try await library.refreshForOpening(assetID: "note", scope: a)
+        await service.setRemote(NoteSyncTestTransport.snapshot("note", token: "v2", text: "revised"))
+        try await library.refreshForOpening(assetID: "note", scope: a)
+        let current = try await library.open(identifier: "note", scope: a)
+        XCTAssertEqual(current.body.content, "revised")
+        let local = try await library.save(identifier: "note", createID: "draft", body: .init(content: "typing"), scope: a)
+        await service.setRemote(NoteSyncTestTransport.snapshot("note", token: "v3", text: "other device"))
+        do {
+            try await library.refreshForOpening(assetID: "note", scope: a)
+            XCTFail("Cannot silently replace a conflicting draft")
+        } catch NoteLocalStoreError.staleGeneration {}
+        let retained = try await library.open(identifier: "note", scope: a)
+        XCTAssertEqual(retained.body, local.body)
+        XCTAssertEqual(retained.remoteSnapshot?.body.content, "other device")
+        await library.configure(scope: a, cloudEnabled: false)
+        do {
+            try await library.refreshForOpening(assetID: "note", scope: a)
+            XCTFail("Cached body must not bypass a missing session")
+        } catch {}
+        await library.configure(scope: nil, cloudEnabled: false)
+    }
+
     func testConcurrentSynchronizationKeepsExistingSingleFlight() async throws {
         let service = LibraryManifestGate(scope: a)
         let library = NoteLibraryStore(rootURL: root, service: { _ in service })

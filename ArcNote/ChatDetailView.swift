@@ -85,6 +85,8 @@ struct ChatMessage: Identifiable {
     let timestamp: String
     let avatarURL: String?
     let attachedNotes: [NoteCard]?
+    let noteAction: ChatNoteAction?
+    let sources: [ChatNoteSource]
 }
 
 // MARK: - 聊天详情视图
@@ -104,6 +106,7 @@ struct ChatDetailView: View {
     @StateObject private var chatDetailManager: ChatDetailManager
     @StateObject private var consent = AIConsentFlow()
     @State private var reviewedMessageID: String?
+    @State private var openedNoteID: String?
     @Environment(\.scenePhase) private var scenePhase
 
     let conversationId: String
@@ -191,7 +194,18 @@ struct ChatDetailView: View {
                                 }
                             } else {
                                 ForEach(messages) { message in
-                                    ChatMessageView(message: message)
+                                    ChatMessageView(message: message, busy: chatDetailManager.activeNoteAction != nil) { action in
+                                        Task {
+                                            switch action {
+                                            case .save:
+                                                await chatDetailManager.saveNote(messageID: message.id)
+                                            case .open(let id):
+                                                if await chatDetailManager.mayOpenNote(id, messageID: message.id) {
+                                                    openedNoteID = id
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                                 Color.clear
                                     .frame(height: 1)
@@ -426,6 +440,19 @@ struct ChatDetailView: View {
             ChoraiBackground()
                 .ignoresSafeArea()
         )
+        .navigationDestination(isPresented: Binding(
+            get: { openedNoteID != nil }, set: { if !$0 { openedNoteID = nil } }
+        )) {
+            if let id = openedNoteID { NewNoteView(cardId: id) }
+        }
+        .alert("Chat", isPresented: Binding(
+            get: { chatDetailManager.noteActionError != nil },
+            set: { if !$0 { chatDetailManager.noteActionError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(chatDetailManager.noteActionError ?? "")
+        }
         .aiProcessingSheet(consent)
         .onChange(of: scenePhase) { phase in
             if phase == .active { chatDetailManager.loadConversationDetail(conversationId: conversationId) }
@@ -792,6 +819,57 @@ struct NoteCardView: View {
 struct ChatMessageView: View {
     @Environment(\.adaptiveLayoutMetrics) private var adaptiveLayout
     let message: ChatMessage
+    let busy: Bool
+    let perform: (ChatNoteAction) -> Void
+
+    @ViewBuilder private var messageText: some View {
+        if let action = message.noteAction {
+            let title = action == .save ? "Save as private note" : "Open saved note"
+            Text(message.content)
+                .contentShape(Rectangle())
+                .accessibilityIdentifier("chat.message.text.\(message.id)")
+                .contextMenu {
+                    Button { perform(action) } label: {
+                        Label(title, systemImage: action == .save ? "square.and.arrow.down" : "doc.text")
+                    }
+                    .disabled(busy)
+                }
+                .accessibilityAction(named: Text(title)) { perform(action) }
+        } else {
+            Text(message.content)
+        }
+    }
+
+    @ViewBuilder private var noteSources: some View {
+        ForEach(Array(message.sources.enumerated()), id: \.element.id) { index, source in
+            Button { perform(.open(source.id)) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.text")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Source \(index + 1)" + (source.changed ? " · Updated" : ""))
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(ChoraiTheme.secondaryInk)
+                        Text(source.preview ?? "Note unavailable")
+                            .font(.caption)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                    if source.preview != nil {
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(ChoraiTheme.secondaryInk)
+                    }
+                }
+                .foregroundStyle(ChoraiTheme.ink)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .background(RoundedRectangle(cornerRadius: 12).stroke(ChoraiTheme.separator, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .disabled(source.preview == nil || busy)
+            .accessibilityIdentifier("chat.source.\(message.id).\(index)")
+        }
+    }
 
     private var messageBubbleWidth: CGFloat {
         max(0, adaptiveLayout.contentWidth - 76)
@@ -812,14 +890,14 @@ struct ChatMessageView: View {
 
                         // 消息内容
                         VStack(alignment: .trailing, spacing: 8) {
-                            Text(message.content)
+                            messageText
                                 .font(.body.weight(.regular))
                                 .foregroundColor(ChoraiTheme.ink)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 12)
                                 .background(ChoraiTheme.selection, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
-                            // 附件笔记
+                            noteSources
                             if let attachedNotes = message.attachedNotes {
                                 AttachedNotesBubbleView(
                                     notes: attachedNotes,
@@ -847,7 +925,7 @@ struct ChatMessageView: View {
 
                         // 消息内容
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(message.content)
+                            messageText
                                 .font(.body.weight(.regular))
                                 .foregroundColor(ChoraiTheme.ink)
                                 .padding(.horizontal, 16)
@@ -857,7 +935,7 @@ struct ChatMessageView: View {
                                         .fill(ChoraiTheme.raisedSurface)
                                 )
 
-                            // 附件笔记
+                            noteSources
                             if let attachedNotes = message.attachedNotes {
                                 AttachedNotesBubbleView(
                                     notes: attachedNotes,
@@ -873,6 +951,7 @@ struct ChatMessageView: View {
             }
 
         }
+        .accessibilityElement(children: .contain)
         .accessibilityValue(message.avatarURL ?? "default")
         .accessibilityIdentifier("chat.message.\(message.id)")
     }
