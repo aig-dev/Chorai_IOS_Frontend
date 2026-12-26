@@ -92,6 +92,12 @@ class ConcurrencyRunnerTests(unittest.TestCase):
     def test_all_requested_cases_pass(self):
         self.run_gate(result_tree())
 
+    def test_builds_and_simulator_suites_use_the_locked_packages(self):
+        self.run_gate(result_tree())
+        for label in ("build-Debug", "build-Debug-Production", "build-Release", "tests-App", "tests-EditorUI"):
+            self.assertIn("-disableAutomaticPackageResolution", self.commands[label])
+            self.assertIn("-skipPackageUpdates", self.commands[label])
+
     def test_simulator_tests_preserve_ad_hoc_entitlements_for_keychain(self):
         self.run_gate(result_tree())
         self.assertIn("CODE_SIGNING_ALLOWED=NO", self.commands["build-Release"])

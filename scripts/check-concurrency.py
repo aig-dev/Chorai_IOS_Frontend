@@ -77,6 +77,12 @@ def run(output, label, command, *, json_stdout=False):
     return log
 
 
+def locked_packages(output):
+    # Check the revisions in the committed Package.resolved across all phases.
+    return ["-clonedSourcePackagesDirPath", str(output / "SourcePackages"),
+            "-disableAutomaticPackageResolution", "-skipPackageUpdates"]
+
+
 def check_settings(output):
     for name, mode in (("CoreFlow", "6"), ("BlockNoteEditor", "6")):
         log = run(output, f"manifest-{name}", [
@@ -95,7 +101,7 @@ def check_settings(output):
         log = run(output, f"settings-{configuration}", [
             "xcodebuild", "-project", "ArcNote.xcodeproj", "-alltargets",
             "-configuration", configuration, "-sdk", "iphonesimulator",
-            "-showBuildSettings", "-json",
+            *locked_packages(output), "-showBuildSettings", "-json",
         ], json_stdout=True)
         targets = json.loads(log.read_text())
         require({t["target"] for t in targets} >= {"ArcNote", "ArcNoteTests", "ArcNoteUITests"},
@@ -205,7 +211,7 @@ def main():
         products = Path(directory)
         common = ["xcodebuild", "-quiet", "-project", "ArcNote.xcodeproj",
                   "-derivedDataPath", str(products / "DerivedData"),
-                  "-clonedSourcePackagesDirPath", str(output / "SourcePackages")]
+                  *locked_packages(output)]
         # Generic builds need no signature. Installed simulator hosts do need
         # Xcode’s ad hoc signing for Keychain access after a relaunch.
         for configuration in CONFIGURATIONS:

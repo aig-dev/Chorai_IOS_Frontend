@@ -208,6 +208,7 @@ Runtime cases, synthetic measurements and limitations are recorded in [render/im
 - [Ordinary-account sync checkpoint](../qa/2026-11-21-ordinary-note-sync.md): full CoreFlow 1071 cases passed with all six actual API cases enabled and zero skips. The transient recovery case creates its own interrupted local record; it does not require a previous test run's recovery directory. Final production NOTE composition remains a separate gate.
 
 - Run the daily local gate with `make check-concurrency-required IOS_DEVICE=<dedicated-simulator-UUID>` for App-hosted tests and the [required UI cases](../../scripts/ios-ui-gate-selectors.json). See the [first-launch checkpoint](../qa/2026-11-21-prelaunch-boundaries.md#concurrency-and-daily-gate-baselines) for validation and CI status.
+- Settings, builds and simulator tests share a SwiftPM checkout directory and use the revisions in the committed `Package.resolved`. Prepare the pinned checkouts before an offline run. Revision updates are separate from acceptance testing.
 - The migration command `make check-concurrency` keeps its original behavior. It reports that simulator tests were skipped when `IOS_DEVICE` is unset and uses the original six UI cases when a device is specified. See [Swift 6 migration validation](../qa/2026-11-20-swift6-migration-validation.md).
 - CoreFlow: `swift test --package-path Packages/CoreFlow`.
 - App-hosted tests: shared `ArcNoteTests` scheme, Local configuration, isolated network sessions.
