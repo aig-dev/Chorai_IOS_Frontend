@@ -598,8 +598,10 @@ struct CardEditorShellFixtureScreen: View {
                 actionRouter.didServeCanvasPhoto = true
                 return (Self.fixtureBackgroundData, "image/jpeg")
             } : nil,
-            onDocumentChanged: { _ in
-                guard actionRouter.hasBodyInteraction else { return }
+            onDocumentChanged: { document in
+                // Revision zero is the initial snapshot. Topic fields and canvas
+                // gestures can change later revisions without focusing body text.
+                guard document.revision > 0, actionRouter.hasBodyInteraction || mode == .noteTools else { return }
                 actionRouter.markDirty()
             },
             onRequestInlineImage: actionRouter.requestInlineImage

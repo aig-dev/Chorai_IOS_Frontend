@@ -27,6 +27,57 @@ final class IsolatedEditorHandoffTests: XCTestCase {
         throw CancellationError()
     }
 
+    private func exerciseOutline(_ web: WKWebView, model: BlockNoteCardEditorModel, store: CardEditingStore) async throws {
+        let before = try await model.requestSnapshot()
+        let toggle = "document.querySelector('.ios-map .ios-tool-heading button').click()"
+        func waitFor(_ selector: String) async throws {
+            try await observe("handoff map view") {
+                try await web.evaluateJavaScript("!!document.querySelector('\(selector)')") as? Bool == true
+            }
+        }
+        _ = try await web.evaluateJavaScript(toggle)
+        try await waitFor("[data-ios-mindmap=outline] textarea")
+        _ = try await web.evaluateJavaScript(toggle)
+        try await waitFor("[data-ios-mindmap=map] svg")
+        let unchanged = try await model.requestSnapshot()
+        XCTAssertEqual(unchanged.revision, before.revision, "handoff map presentation")
+        XCTAssertTrue(unchanged.contentJSON == before.contentJSON)
+        XCTAssertEqual(unchanged.revision, store.lastCommittedBodyRevision, "handoff stable initial revision")
+        XCTAssertFalse(store.isDraftDirty, "handoff clean presentation")
+        _ = try await web.evaluateJavaScript(toggle)
+        try await waitFor(".studio-prefix[aria-expanded=false]")
+        _ = try await web.evaluateJavaScript("document.querySelector('.studio-prefix[aria-expanded=false]').click()")
+        try await waitFor("[data-topic-field=child]")
+        let renamed = try await web.evaluateJavaScript("""
+            (() => {
+              const child = document.querySelector('[data-topic-field=child]');
+              child.focus();
+              child.select();
+              return document.execCommand('insertText', false, 'Clouds');
+            })()
+            """)
+        XCTAssertEqual(renamed as? Bool, true, "handoff rename")
+        try await observe("handoff rename") { store.draft.content.contains("Clouds") }
+        _ = try await web.evaluateJavaScript("""
+            document.querySelector('[data-topic-field=child]').dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+            )
+            """)
+        try await waitFor(".studio-row:nth-child(3) textarea")
+        let typed = try await web.evaluateJavaScript("""
+            document.activeElement === document.querySelector('.studio-row:nth-child(3) textarea') &&
+              document.execCommand('insertText', false, 'Dawn')
+            """)
+        XCTAssertEqual(typed as? Bool, true, "handoff map insertion")
+        try await observe("handoff map insertion") { store.draft.content.contains("Dawn") }
+        for (direction, depth) in [("last", "nested"), ("first", "level"), ("last", "nested")] {
+            _ = try await web.evaluateJavaScript("document.querySelector('.ios-topic-actions button:\(direction)-child').click()")
+            try await waitFor(".studio-row:nth-child(3).studio-\(depth)")
+        }
+        _ = try await web.evaluateJavaScript(toggle)
+        try await waitFor("[data-ios-mindmap=map] svg")
+    }
+
     func testEditWebNoteThroughBundledEditorAndSynchronize() async throws {
         struct Fixture: Decodable {
             let origin, account_id, phone, password, asset_id: String
@@ -86,11 +137,14 @@ final class IsolatedEditorHandoffTests: XCTestCase {
         try await observe("handoff preview") {
             try await web.evaluateJavaScript("""
                 document.querySelector('[data-ios-readonly-block="canvas"] img')?.naturalWidth === 16 &&
-                !!document.querySelector('[data-ios-readonly-block="mindmap"] svg') &&
+                !!document.querySelector('[data-ios-mindmap="map"] svg') &&
                 document.querySelector('table')?.textContent.includes('音乐') === true
                 """) as? Bool == true
         }
         let firstOpen = model.revision
+        try await exerciseOutline(web, model: model, store: store)
+        let beforeScroll = model.revision
+        XCTAssertGreaterThan(beforeScroll, firstOpen)
         let scrolled = try await web.callAsyncJavaScript("""
             const wrapper = document.querySelector('table').closest('.tableWrapper');
             wrapper.scrollLeft = 112;
@@ -98,7 +152,7 @@ final class IsolatedEditorHandoffTests: XCTestCase {
             return within && wrapper.scrollLeft > 0;
             """, arguments: [:], in: nil, contentWorld: .page)
         XCTAssertEqual(scrolled as? Bool, true, "handoff wide table")
-        XCTAssertEqual(firstOpen, model.revision, "horizontal scrolling is presentation only")
+        XCTAssertEqual(beforeScroll, model.revision, "horizontal scrolling is presentation only")
         _ = try await web.evaluateJavaScript("""
             document.querySelector('.bn-editor[contenteditable=true]').focus();
             window.getSelection().collapse(document.querySelector('table tr:nth-child(2) td p'), 0);

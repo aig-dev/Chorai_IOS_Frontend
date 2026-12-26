@@ -6,9 +6,11 @@ Reading and staging a background use the same asynchronous reader. The main acto
 
 ## Protocol 3 and existing Web notes
 
-The protocol 3 client admits inline tables, mind maps and canvas blocks when an adjacent paragraph changes. It preserves the opaque graph and scene strings, keeps downloaded media bound to the note and leaves external tool references or unknown formats on the device. The editor and server validate document grammar. The server also checks current ownership and the version read by the client. The older text-only protocol still holds these drafts. A later protocol 3 manifest lets the coordinator retry an eligible draft previously blocked as unsupported.
+The protocol 3 client accepts inline tables, mind maps and canvas blocks. It preserves untouched graph and scene strings, keeps downloaded media bound to the note and leaves external tool references or unknown formats on the device. The editor and server validate document grammar. The server also checks current ownership and the version read by the client. The older text-only protocol still holds these drafts. A later protocol 3 manifest lets the coordinator retry an eligible draft previously blocked as unsupported.
 
-Set `CHORAI_EDITOR_HANDOFF=1` on the isolated API command below with the adjacent Web dependencies installed. The additional hosted test verifies actual canvas image decoding, mind map SVG and table content in the bundled WKWebView. It inserts text through the editor and waits for a synchronized local record. Separate Web processes create and reopen that note. The runner requires both receipts.
+The table uses the keyboard bar for row actions. Outline and diagram share one graph. Only validated topic edits enter the body. Switching views, an unfinished new row or a reparse with identical JSON and fallback text keeps the last revision. The native scroll view reveals the active topic above the keyboard.
+
+Set `CHORAI_EDITOR_HANDOFF=1` on the isolated API command below with the adjacent Web dependencies installed. The additional hosted test verifies actual canvas image decoding, mind map SVG and table content in the bundled WKWebView. It edits the outline, table and surrounding text through the editor and waits for a synchronized local record. Separate Web processes create and reopen that note. The runner requires both receipts.
 
 ## Sign in with Apple and account recovery
 

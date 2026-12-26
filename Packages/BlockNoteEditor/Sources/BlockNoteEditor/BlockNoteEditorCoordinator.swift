@@ -208,7 +208,20 @@ public final class BlockNoteEditorCoordinator: NSObject {
         delivery = BlockNoteBridgeDelivery(controller: controller, eventHandler: onEvent)
         super.init()
         delivery.submitCommand = { [weak self] in self?.evaluate($0) }
-        delivery.updateSummary = { [weak self] in self?.mutationAllowed = $0.mutationAllowed }
+        let hasOutline = document.contentJSON?.contains("graphData") == true
+        delivery.updateSummary = { [weak self] prepared in
+            self?.mutationAllowed = prepared.mutationAllowed
+            #if canImport(UIKit)
+            guard hasOutline, prepared.mutationAllowed else { return }
+            for event in prepared.output.events {
+                switch event {
+                case .documentChanged, .heightChanged, .bodyFocusChanged(isFocused: false):
+                    self?.revealFocusedTopic()
+                default: break
+                }
+            }
+            #endif
+        }
         delivery.isCurrentFocusProbe = { [weak self] revision in
             guard let self else { return false }
             return !self.isTornDown && revision == self.focusObservationRevision
@@ -218,6 +231,30 @@ public final class BlockNoteEditorCoordinator: NSObject {
             delivery.dispatch($0)
         }
     }
+
+    #if canImport(UIKit)
+    // The body is one non-scrolling web view inside the native note. WebKit
+    // cannot see the outer viewport when Return moves focus to a new topic.
+    private func revealFocusedTopic() {
+        webView?.evaluateJavaScript("""
+            (() => {
+                const field = document.activeElement;
+                if (!field?.matches('textarea[data-topic-field]')) return null;
+                const rect = field.getBoundingClientRect();
+                return [rect.top, rect.height];
+            })()
+            """) { [weak self] result, _ in
+                guard let self, !self.isTornDown, let webView = self.webView,
+                      let rect = result as? [Double], rect.count == 2 else { return }
+                var ancestor = webView.superview
+                while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+                guard let scroll = ancestor as? UIScrollView,
+                      !scroll.isDragging, !scroll.isDecelerating else { return }
+                let row = CGRect(x: 0, y: rect[0], width: 1, height: rect[1]).insetBy(dx: 0, dy: -16)
+                scroll.scrollRectToVisible(scroll.convert(row, from: webView), animated: false)
+            }
+    }
+    #endif
 
     func makeWebView(
         fontScale: Double = 23.0 / 17.0,

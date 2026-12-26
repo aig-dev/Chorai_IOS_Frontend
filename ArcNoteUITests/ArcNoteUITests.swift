@@ -3436,6 +3436,58 @@ final class ArcNoteUITests: XCTestCase {
         captureVisual("wide-table-undo")
     }
 
+    func testMapSwitchKeepsCleanThenReturnContinuesTheOutline() {
+        launchCardEditorFixture(mode: "note-tools")
+        let web = waitFor("cardEditorBodyWebView")
+        func element(_ query: XCUIElementQuery, _ english: String, _ chinese: String) -> XCUIElement {
+            query.matching(NSPredicate(format: "label IN %@", [english, chinese])).firstMatch
+        }
+        let outline = element(web.buttons, "Outline", "大纲")
+        XCTAssertTrue(outline.waitForExistence(timeout: 12))
+        let initial = waitForButton("cardEditorLeadingAction").label
+        XCTAssertNotEqual(initial, "Save note")
+        outline.tap()
+        let diagram = element(web.buttons, "Map", "导图")
+        XCTAssertTrue(diagram.waitForExistence(timeout: 10))
+        diagram.tap()
+        XCTAssertTrue(outline.waitForExistence(timeout: 10))
+        XCTAssertEqual(waitForButton("cardEditorLeadingAction").label, initial)
+        outline.tap()
+        let child = element(web.textViews, "Outline item 1", "大纲第 1")
+        XCTAssertTrue(child.waitForExistence(timeout: 10))
+        child.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
+        app.typeText("\nDawn")
+        let row = element(web.textViews, "Outline item 2", "大纲第 2")
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        XCTAssertEqual(row.value as? String, "Dawn")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        let indent = element(web.buttons, "Indent", "缩进")
+        let outdent = element(web.buttons, "Outdent", "提级")
+        let keyboard = app.keyboards.firstMatch
+        func tapAction(_ button: XCUIElement) {
+            let visible = NSPredicate { _, _ in
+                let frame = button.frame
+                return frame.minY > 100 && frame.maxY < keyboard.frame.minY
+            }
+            _ = waitForEnabled(button)
+            let expectation = XCTNSPredicateExpectation(predicate: visible, object: button)
+            guard XCTWaiter.wait(for: [expectation], timeout: 5) == .completed else {
+                XCTFail("Focused topic action hidden by the keyboard")
+                return
+            }
+            button.tap()
+        }
+        tapAction(indent)
+        tapAction(outdent)
+        tapAction(indent)
+        captureVisual("map-outline")
+        diagram.tap()
+        waitForLabel("cardEditorLeadingAction", expected: "Save note")
+        XCTAssertTrue(outline.waitForExistence(timeout: 10))
+        captureVisual("map-figure")
+    }
+
     func testCardEditorLoadsMindmapAndCanvasPhotoWithEditableText() {
         launchCardEditorFixture(mode: "note-tools")
         let webView = waitFor("cardEditorBodyWebView")
