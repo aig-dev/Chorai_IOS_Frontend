@@ -46,31 +46,35 @@ final class NoteSyncM2LiveAPITests: XCTestCase {
         try await store.close()
 
         let secondStore = try await NoteLocalStore.open(rootURL: root, scope: service.scope)
-        let second = try NoteSyncCoordinator(store: secondStore, service: service)
-        await service.loseNextBodyACK(); await second.resume(); await second.synchronize(forceRetry: true); await second.suspend()
-        let pending = try unwrap(try await secondStore.note(localID: note.localID)?.pendingOperation)
+        await service.loseNextBodyACK()
+        let deferred = try await observeScheduledRetry(store: secondStore, service: service, localID: note.localID) {
+            $0.pendingOperation?.nextAttemptAt != nil
+        }
+        let pending = try unwrap(deferred.pendingOperation)
         try await secondStore.close()
 
         let reopened = try await NoteLocalStore.open(rootURL: root, scope: service.scope)
-        let third = try NoteSyncCoordinator(store: reopened, service: service)
-        await third.resume(); await third.synchronize(forceRetry: true)
-        let saved = try unwrap(try await reopened.note(localID: note.localID))
+        let saved = try await observeScheduledRetry(store: reopened, service: service, localID: note.localID)
         XCTAssertTrue(saved.isSynchronized)
         let uploads = await service.uploads
-        XCTAssertEqual(uploads.count, 2); XCTAssertEqual(uploads[0], uploads[1])
+        guard uploads.count == 2 else { return XCTFail("Expected exactly one upload retry") }
+        XCTAssertEqual(uploads[0], uploads[1])
         let operations = await service.operations
-        XCTAssertEqual(operations.count, 2)
+        guard operations.count == 2 else { return XCTFail("Expected exactly one body retry") }
         XCTAssertEqual(operations[0].operationID, pending.operationID)
         XCTAssertEqual(operations[0].operationID, operations[1].operationID)
         XCTAssertEqual(operations[0].requestBody, operations[1].requestBody)
-        let receipts = await service.receipts; XCTAssertEqual(receipts[0], receipts[1])
+        let receipts = await service.receipts
+        guard receipts.count == 2 else { return XCTFail("Expected matching upload-backed receipts") }
+        XCTAssertEqual(receipts[0], receipts[1])
+        XCTAssertEqual(pending.reservedCreateID(actorID: service.scope.actorID), receipts[0].assetID)
         let remote = try await service.detail(assetID: try unwrap(saved.serverAssetID))
         XCTAssertEqual(remote.body.content.trimmingCharacters(in: .whitespacesAndNewlines), note.body.content)
         let ref = try unwrap(saved.attachments.first?.mediaRef)
         let downloaded = try await service.downloadAttachment(assetID: try unwrap(saved.serverAssetID), mediaRef: ref)
         XCTAssertEqual(downloaded.data, bytes)
         try evidence("lost-ack", ["asset_id":try unwrap(saved.serverAssetID), "media_ref":ref, "upload_id":uploads[0], "operation_id":pending.operationID, "image_sha256":saved.attachments[0].sha256])
-        await third.suspend(); try await reopened.close()
+        try await reopened.close()
     }
 
     func testLiveM2OfflineDeleteRestoreKeepsDirtyImageBodyUntilRestore() async throws {
@@ -136,9 +140,7 @@ final class NoteSyncM2LiveAPITests: XCTestCase {
         let note = try unwrap(try await store.notes().first { ($0.pendingOperation?.attemptCount ?? 0) > 0 })
         let pending = try unwrap(note.pendingOperation)
         XCTAssertEqual(pending, interrupted.pendingOperation)
-        let coordinator = try NoteSyncCoordinator(store: store, service: service)
-        await coordinator.resume(); await coordinator.synchronize(forceRetry: true)
-        let saved = try unwrap(try await store.note(localID: note.localID))
+        let saved = try await observeScheduledRetry(store: store, service: service, localID: note.localID)
         XCTAssertTrue(saved.isSynchronized)
         XCTAssertEqual(saved.body, note.body)
         let operations = await service.operations
@@ -151,7 +153,7 @@ final class NoteSyncM2LiveAPITests: XCTestCase {
         let downloaded = try await service.downloadAttachment(assetID: try unwrap(saved.serverAssetID), mediaRef: try unwrap(saved.attachments.first?.mediaRef))
         XCTAssertEqual(downloaded.data, bytes)
         try evidence("transient-recovery", ["asset_id":try unwrap(saved.serverAssetID), "operation_id":pending.operationID, "synchronized":saved.isSynchronized])
-        await coordinator.suspend(); try await store.close()
+        try await store.close()
     }
 
     private func evidence(_ name: String, _ value: [String: Any]) throws {
@@ -176,6 +178,11 @@ private actor M2LiveTransport: NoteSyncServing {
     func manifest() async throws -> NoteSyncManifest {
         let value = try NoteSyncHTTP.payload(NoteSyncManifest.self, from: await request("/api/cards/sync-manifest"))
         guard value.protocolVersion == 3 else { throw NoteSyncFailure.notReady }; return value
+    }
+    func readPage(assetIDs: [String]?) async throws -> [NoteRemoteSnapshot]? {
+        let query = assetIDs.map { "?ids=" + $0.joined(separator: ",") } ?? ""
+        let bytes = try await request("/api/cards/sync-page" + query)
+        return try NoteSyncHTTP.snapshots(from: bytes, actorID: scope.actorID)
     }
     func detail(assetID: String) async throws -> NoteRemoteSnapshot {
         try NoteSyncHTTP.snapshot(from: await request("/api/cards/" + assetID + "?sync=1"), actorID: scope.actorID)

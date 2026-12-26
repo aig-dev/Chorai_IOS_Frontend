@@ -4,6 +4,14 @@
 
 Reading and staging a background use the same asynchronous reader. The main actor coordinates the UI. The note store actor checks the command identity and reads the file. Tests can still delay either read to reproduce replacement and cancellation races.
 
+## Recovering a create when the reply is lost
+
+A pending CREATE can appear in the owner's recent page, manifest or detail before its retry is due. While that request is frozen, imports reserve just the corresponding Go CreateAsset v1 ID for this actor. The store checks this in the insert transaction, including during a manual open. Only the original response or its idempotent replay can bind the local row. A matching body, expected ID or owner read cannot acknowledge the request. Unrelated entries with identical text remain independent.
+
+When the manifest already has a newer version, the coordinator reads it under the local generation check before sending any later changes. A clean draft advances. A changed draft keeps both versions through the existing conflict path. If the read fails, the accepted create remains committed. This path creates no new local schema or server endpoint and never consolidates existing edited rows by guessing.
+
+The isolated API run checks the Go identity with the actual create receipts. Update the reservation test vector and re-run this test if the backend changes its v1 identity. Tests reopen the persistent store before the retry deadline and require the ordinary timer to deliver the original bytes. They cover reads by page and by detail, attachment and body response loss, and a second writer during recovery.
+
 ## Protocol 3 and existing Web notes
 
 The protocol 3 client accepts inline tables, mind maps and canvas blocks. It preserves untouched graph and scene strings, keeps downloaded media bound to the note and leaves external tool references or unknown formats on the device. The editor and server validate document grammar. The server also checks current ownership and the version read by the client. The older text-only protocol still holds these drafts. A later protocol 3 manifest lets the coordinator retry an eligible draft previously blocked as unsupported.

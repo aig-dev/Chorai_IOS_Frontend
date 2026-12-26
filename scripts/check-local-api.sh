@@ -21,7 +21,7 @@ if [[ "$part" == notes || "$part" == draft || "$part" == resolve ]]; then
   export CHORAI_M2_IMAGE_FILE="$dir/sample.png"
   export TMPDIR="$dir/"
   log="$dir/$part.log"
-  expected=6
+  expected=7
   filter='NoteSync(M2)?LiveAPITests.*testLive'
   if [[ "$part" != notes ]]; then
     export CHORAI_CONFLICT_STEP="$part"

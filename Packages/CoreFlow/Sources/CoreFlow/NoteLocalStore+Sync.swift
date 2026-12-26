@@ -1,5 +1,19 @@
 import CoreData
+import CryptoKit
 import Foundation
+
+extension NotePendingOperation {
+    /// The Go CreateAsset v1 identity is only a reservation against importing a
+    /// second row. Never use it for a read, a write, or acknowledging the draft.
+    func reservedCreateID(actorID: String) -> String? {
+        guard kind == .create, serverAssetID == nil else { return nil }
+        func digest(_ value: String) -> String {
+            SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
+        let identity = digest("chorai:create-asset-idempotency:v1\0" + actorID + "\0" + operationID)
+        return "ast_i_" + digest(identity + "\0asset").prefix(48)
+    }
+}
 
 extension NoteLocalStore {
     public func freeze(localID: String, operation: NotePendingOperation, expectedGeneration: Int64) async throws -> OfflineNote {
@@ -65,8 +79,19 @@ extension NoteLocalStore {
     public func applyRemote(_ snapshot: NoteRemoteSnapshot, localID: String?, expectedGeneration: Int64?) async throws -> OfflineNote? {
         let scope = scope
         return try await transaction { context in
-            try Self.applyRemote(snapshot, localID: localID, expectedGeneration: expectedGeneration, scope: scope, in: context)
+            if localID == nil, try Self.reservedCreateIDs(scope: scope, in: context).contains(snapshot.assetID) { return nil }
+            return try Self.applyRemote(snapshot, localID: localID, expectedGeneration: expectedGeneration, scope: scope, in: context)
         }
+    }
+
+    // Check the same transaction as the insert. A retry may finish, or a new
+    // operation may freeze, during a page download or an explicit open.
+    private static func reservedCreateIDs(scope: NoteStoreScope, in context: NSManagedObjectContext) throws -> Set<String> {
+        let request = NSFetchRequest<NSManagedObject>(entityName: "LocalNote")
+        request.predicate = NSPredicate(format: "serverAssetID == nil")
+        return try Set(context.fetch(request).compactMap {
+            try decode($0, scope: scope).pendingOperation?.reservedCreateID(actorID: scope.actorID)
+        })
     }
 
     /// Presentation changes do not create document versions. A concurrent local edit or
@@ -99,8 +124,10 @@ extension NoteLocalStore {
     func insertMissingPage(_ snapshots: [NoteRemoteSnapshot]) async throws -> [OfflineNote] {
         let scope = scope
         return try await transaction { context in
-            try snapshots.compactMap {
-                try Self.applyRemote($0, localID: nil, expectedGeneration: nil, scope: scope, in: context)
+            let reserved = try Self.reservedCreateIDs(scope: scope, in: context)
+            return try snapshots.compactMap {
+                guard !reserved.contains($0.assetID) else { return nil }
+                return try Self.applyRemote($0, localID: nil, expectedGeneration: nil, scope: scope, in: context)
             }
         }
     }

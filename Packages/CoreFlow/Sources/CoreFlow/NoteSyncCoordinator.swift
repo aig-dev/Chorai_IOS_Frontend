@@ -131,7 +131,7 @@ public actor NoteSyncCoordinator {
                     (note.syncIssue == "permission_denied" && note.serverAssetID.flatMap { entries[$0] } != nil) {
                     try await store.recordSyncIssue(localID: note.localID, issue: nil)
                 }
-                try await deliver(localID: note.localID, session: session, forceRetry: forceRetry)
+                try await deliver(localID: note.localID, session: session, forceRetry: forceRetry, entries: entries)
             }
             guard valid(session) else { return }
             for note in initial {
@@ -157,7 +157,7 @@ public actor NoteSyncCoordinator {
                     try await pull(assetID: assetID, localID: note.localID, generation: latest.generation, session: session)
                 }
             }
-            let known = Set(initial.compactMap(\.serverAssetID))
+            let known = Set(initial.compactMap { $0.serverAssetID ?? $0.pendingOperation?.reservedCreateID(actorID: scope.actorID) })
             let missing = manifest.notes.filter { !known.contains($0.assetID) }.map(\.assetID)
             try await pullMissing(missing, supportsPages: supportsPages, session: session)
             guard valid(session) else { return }
@@ -226,12 +226,13 @@ public actor NoteSyncCoordinator {
         }
     }
 
-    private func deliver(localID: String, session: UInt64, forceRetry: Bool) async throws {
+    private func deliver(localID: String, session: UInt64, forceRetry: Bool, entries: [String: NoteSyncManifest.Entry]) async throws {
         // Bounded work even when typing continues throughout every HTTP request.
         for _ in 0..<3 {
             guard valid(session) else { return }
             var pending: NotePendingOperation?
             var attemptedBodyRevision: Int64?
+            var replayedCreate: OfflineNote?
             do {
                 guard var note = try await store.note(localID: localID), valid(session) else { return }
                 attemptedBodyRevision = note.bodyRevision
@@ -289,10 +290,12 @@ public actor NoteSyncCoordinator {
                 guard let operation = pending, valid(session) else { return }
                 let receipt = try await service.send(operation)
                 guard valid(session) else { return }
-                do { _ = try await store.acknowledge(localID: localID, receipt: receipt) }
+                do {
+                    let acknowledged = try await store.acknowledge(localID: localID, receipt: receipt)
+                    if operation.kind == .create { replayedCreate = acknowledged }
+                }
                 catch NoteLocalStoreError.invalidReceipt { throw NoteSyncFailure.invalidResponse }
                 catch { status = .localFailure; return }
-                await didChange()
             } catch NoteLocalStoreError.staleGeneration {
                 continue // Input changed while preparing, before any HTTP write.
             } catch {
@@ -300,6 +303,18 @@ public actor NoteSyncCoordinator {
                 try await recordFailure(error, localID: localID, pending: pending, session: session, bodyRevision: pending?.bodyRevision ?? attemptedBodyRevision)
                 return
             }
+            // A replay confirms the original create, possibly older than today's
+            // manifest. Read any newer version before sending a later local edit.
+            // A failed read here must not defer an already acknowledged write.
+            guard valid(session) else { return }
+            if let created = replayedCreate, let id = created.serverAssetID, let entry = entries[id] {
+                if entry.syncToken != created.baseSyncToken {
+                    try await pull(assetID: id, localID: localID, generation: created.generation, session: session)
+                } else {
+                    try await store.applyLibraryMetadata(initial: [created], entries: entries)
+                }
+            }
+            await didChange()
         }
     }
 

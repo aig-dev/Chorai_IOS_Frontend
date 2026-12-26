@@ -85,20 +85,62 @@ final class NoteSyncLiveAPITests: XCTestCase {
         let root = store.directoryURL.deletingLastPathComponent()
         try await store.close()
         let reopened = try await NoteLocalStore.open(rootURL: root, scope: service.scope)
-        let next = try NoteSyncCoordinator(store: reopened, service: service)
-        await next.resume(); await next.synchronize(forceRetry: true)
-        let saved = try unwrap(try await reopened.note(localID: note.localID))
+        let saved = try await observeScheduledRetry(store: reopened, service: service, localID: note.localID)
         XCTAssertTrue(saved.isSynchronized)
         let requests = await service.operations
+        guard requests.count == 2 else { return XCTFail("Expected one original and one scheduled attempt") }
         XCTAssertEqual(requests[0].operationID, pending.operationID)
         XCTAssertEqual(requests[0].requestBody, pending.requestBody)
         XCTAssertEqual(requests[0].operationID, requests[1].operationID)
         XCTAssertEqual(requests[0].requestBody, requests[1].requestBody)
         let replies = await service.receipts
+        guard replies.count == 2 else { return XCTFail("Expected two matching receipts") }
         XCTAssertEqual(replies[0], replies[1])
+        XCTAssertEqual(pending.reservedCreateID(actorID: service.scope.actorID), replies[0].assetID)
         let remote = try await service.detail(assetID: try unwrap(saved.serverAssetID))
         XCTAssertEqual(remote.body.content.trimmingCharacters(in: .whitespacesAndNewlines), note.body.content)
-        await next.suspend(); try await reopened.close()
+        try await reopened.close()
+    }
+
+    func testLiveDroppedCreateResponseWithTwoLaterWritersRetainsBothVersions() async throws {
+        let (store, service) = try await fixture()
+        let note = try await store.create(body: .init(content: "Lost create " + UUID().uuidString))
+        let first = try NoteSyncCoordinator(store: store, service: service)
+        await service.loseNextAcknowledgment()
+        await first.resume()
+        await first.synchronize()
+        await first.suspend()
+        let lost = try unwrap(await service.receipts.first)
+        let pending = try unwrap(try await store.note(localID: note.localID)?.pendingOperation)
+        XCTAssertEqual(pending.reservedCreateID(actorID: service.scope.actorID), lost.assetID)
+        _ = try await store.saveBody(localID: note.localID, body: .init(content: "Later mobile draft"))
+        let root = store.directoryURL.deletingLastPathComponent()
+        try await store.close()
+
+        let (other, writer) = try await fixture()
+        let remote = try await writer.detail(assetID: lost.assetID)
+        let imported = try unwrap(try await other.applyRemote(remote, localID: nil, expectedGeneration: nil))
+        let changed = try await other.saveBody(localID: imported.localID, body: .init(content: "Later remote update"))
+        let edit = try unwrap(NoteSyncPayload.operation(for: changed, operationID: UUID().uuidString))
+        let updated = try await writer.send(edit)
+        try await other.close()
+
+        let reopened = try await NoteLocalStore.open(rootURL: root, scope: service.scope)
+        let conflict = try await observeScheduledRetry(store: reopened, service: service, localID: note.localID) {
+            $0.syncIssue == "conflict" && $0.remoteSnapshot != nil
+        }
+        XCTAssertNil(conflict.pendingOperation)
+        XCTAssertEqual(conflict.localID, note.localID)
+        XCTAssertEqual(conflict.serverAssetID, lost.assetID)
+        XCTAssertEqual(conflict.body.content, "Later mobile draft")
+        XCTAssertEqual(conflict.baseSyncToken, lost.syncToken)
+        XCTAssertEqual(conflict.remoteSnapshot?.syncToken, updated.syncToken)
+        XCTAssertEqual(conflict.remoteSnapshot?.body.content.trimmingCharacters(in: .whitespacesAndNewlines), "Later remote update")
+        let attempts = await service.operations
+        XCTAssertEqual(attempts.map(\.operationID), [lost.operationID, lost.operationID])
+        let latest = try await service.detail(assetID: lost.assetID)
+        XCTAssertEqual(latest.syncToken, updated.syncToken)
+        try await reopened.close()
     }
 
     func testLiveConcurrentWriterConflictPreservesBothAndCopyDoesNotOverwrite() async throws {
@@ -144,6 +186,48 @@ final class NoteSyncLiveAPITests: XCTestCase {
             XCTFail("Old body baseline was accepted after delete/restore")
         } catch { XCTAssertEqual(error as? NoteSyncFailure, .staleVersion) }
         try await store.close()
+    }
+}
+
+// Simulate reopening one second before the persisted retry deadline. Only
+// the ordinary foreground pass is started by the test. The coordinator must
+// hold the request until due and schedule its own next pass.
+func observeScheduledRetry(
+    store: NoteLocalStore, service: any NoteSyncServing, localID: String,
+    until finished: @Sendable (OfflineNote) -> Bool = { $0.isSynchronized }
+) async throws -> OfflineNote {
+    let initial = try await store.note(localID: localID)
+    let pending = try XCTUnwrap(initial)
+    let deadline = try XCTUnwrap(pending.pendingOperation?.nextAttemptAt ?? pending.attachments.first?.nextUploadAttemptAt)
+    let clock = NoteSyncTestClock(deadline.addingTimeInterval(-1))
+    let coordinator = try NoteSyncCoordinator(store: store, service: service, now: { clock.read() })
+    await coordinator.resume()
+    await coordinator.synchronize()
+    do {
+        let before = try await store.note(localID: localID)
+        let held = try XCTUnwrap(before)
+        XCTAssertEqual(held.pendingOperation, pending.pendingOperation)
+        XCTAssertEqual(held.attachments, pending.attachments)
+        XCTAssertFalse(finished(held))
+        clock.advance(1.1)
+        XCTAssertGreaterThanOrEqual(clock.read(), deadline)
+        let limit = ContinuousClock.now.advanced(by: .seconds(12))
+        while ContinuousClock.now < limit {
+            if let current = try await store.note(localID: localID), finished(current) {
+                await coordinator.suspend()
+                if let id = current.serverAssetID {
+                    let rows = try await store.notes()
+                    XCTAssertEqual(rows.filter { $0.serverAssetID == id }.map(\.localID), [localID])
+                }
+                return current
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("The pending note did not advance on its scheduled retry")
+        throw URLError(.timedOut)
+    } catch {
+        await coordinator.suspend()
+        throw error
     }
 }
 

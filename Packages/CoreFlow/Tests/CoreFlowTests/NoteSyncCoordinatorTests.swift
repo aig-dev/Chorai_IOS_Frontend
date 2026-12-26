@@ -325,6 +325,85 @@ final class NoteSyncCoordinatorTests: XCTestCase {
         await coordinator.suspend(); try await store.close()
     }
 
+    // Fixed vector for actor-a / create-in-flight from the server's v1 CreateAsset action.
+    // A read is never a receipt, even if it is the exact document we just wrote.
+    func testLostCreateReceiptReservesOnlyItsOwnImportUntilReplay() async throws {
+        let store = try await open()
+        let original = try await store.create(body: body("same text"))
+        let op = try unwrap(NoteSyncPayload.operation(for: original, operationID: "create-in-flight"))
+        _ = try await store.freeze(localID: original.localID, operation: op, expectedGeneration: original.generation)
+        let clock = NoteSyncTestClock()
+        try await store.recordRetry(localID: original.localID, operationID: op.operationID, nextAttemptAt: clock.read().addingTimeInterval(60))
+        let id = "ast_i_c57c61b283f542050e921f4637e401bb21bead4eb8accaeb"
+        let mine = NoteSyncTestTransport.snapshot(id, token: "v1", text: "same text")
+        let other = NoteSyncTestTransport.snapshot("ast_i_3b7e2d4bd6c509d69cc6ddbab0b2772752f6d2c5896adbd8", token: "other", text: "same text")
+        let service = NoteSyncTestTransport(scope: scope)
+        await service.setRemote(mine)
+        await service.setRemote(other)
+        await service.committed(.init(operationID: op.operationID, assetID: id, syncToken: "v1", noteDocumentVersionID: "nv", lifecycle: .active))
+        await service.setPageHandler { ids in
+            [mine, other].filter { ids?.contains($0.assetID) ?? true }
+        }
+        try await store.close()
+        let reopened = try await open()
+        let sync = try NoteSyncCoordinator(store: reopened, service: service, now: { clock.read() })
+        await sync.resume()
+        await sync.synchronize()
+        let waiting = try await reopened.notes()
+        XCTAssertEqual(waiting.count, 2)
+        XCTAssertEqual(waiting.compactMap(\.serverAssetID), [other.assetID])
+        let pending = try unwrap(waiting.first { $0.localID == original.localID })
+        XCTAssertNil(pending.serverAssetID)
+        XCTAssertEqual(pending.pendingOperation?.operationID, op.operationID)
+        let direct = try await reopened.applyRemote(mine, localID: nil, expectedGeneration: nil)
+        XCTAssertNil(direct)
+        let sends = await service.operations
+        XCTAssertTrue(sends.isEmpty)
+        clock.advance(60)
+        await sync.synchronize()
+        let rows = try await reopened.notes()
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.allSatisfy(\.isSynchronized))
+        XCTAssertEqual(rows.first { $0.serverAssetID == id }?.localID, original.localID)
+        let operations = await service.operations
+        XCTAssertEqual(operations.map(\.operationID), [op.operationID])
+        await sync.suspend()
+        try await reopened.close()
+    }
+
+    func testCreateReplaySeesWebEditsBeforePublishingLaterLocalChanges() async throws {
+        for editedHere in [false, true] {
+            let store = try await NoteLocalStore.open(rootURL: root.appendingPathComponent(UUID().uuidString), scope: scope)
+            let original = try await store.create(body: body("initial"))
+            let op = try unwrap(NoteSyncPayload.operation(for: original, operationID: "create-in-flight"))
+            _ = try await store.freeze(localID: original.localID, operation: op, expectedGeneration: original.generation)
+            if editedHere { _ = try await store.saveBody(localID: original.localID, body: body("mobile")) }
+            let id = "ast_i_c57c61b283f542050e921f4637e401bb21bead4eb8accaeb"
+            let web = NoteSyncTestTransport.snapshot(id, token: "v2", text: "web")
+            let service = NoteSyncTestTransport(scope: scope)
+            await service.committed(.init(operationID: op.operationID, assetID: id, syncToken: "v1", noteDocumentVersionID: "nv", lifecycle: .active))
+            await service.setRemote(web)
+            let sync = try NoteSyncCoordinator(store: store, service: service)
+            await sync.resume()
+            await sync.synchronize()
+            await sync.suspend()
+            try await store.close()
+            let reopened = try await NoteLocalStore.open(rootURL: store.directoryURL.deletingLastPathComponent(), scope: scope)
+            let rows = try await reopened.notes()
+            XCTAssertEqual(rows.count, 1)
+            let row = try unwrap(rows.first)
+            XCTAssertEqual(row.localID, original.localID)
+            XCTAssertEqual(row.serverAssetID, id)
+            XCTAssertEqual(row.body.content, editedHere ? "mobile" : "web")
+            XCTAssertEqual(row.remoteSnapshot, editedHere ? web : nil)
+            XCTAssertEqual(row.syncIssue, editedHere ? "conflict" : nil)
+            XCTAssertEqual(row.isSynchronized, !editedHere)
+            let requests = await service.operations
+            XCTAssertEqual(requests.map(\.kind), [.create])
+            try await reopened.close()
+        }
+    }
+
     func testFreezeBeforeHTTPAndLostAcknowledgmentReplaysExactBytesAfterRestart() async throws {
         let store = try await open()
         let note = try await store.create(body: body("first"))
@@ -1155,6 +1234,7 @@ actor NoteSyncTestTransport: NoteSyncServing {
     func setSendHook(_ hook: (@Sendable (NotePendingOperation) async throws -> Void)?) { sendHook = hook }
     func setDetailHook(_ hook: (@Sendable (String) async throws -> Void)?) { detailHook = hook }
     func setUploadHook(_ hook: (@Sendable (NoteLocalAttachment) async throws -> Void)?) { uploadHook = hook }
+    func committed(_ receipt: NoteSyncReceipt) { receipts[receipt.operationID] = receipt }
     func loseNextAcknowledgment() { loseACK = true }
     func loseNextUploadAcknowledgment() { loseUploadACK = true }
     func failNextSend(_ failure: NoteSyncFailure) { nextSendFailure = failure }
@@ -1205,9 +1285,10 @@ actor NoteSyncTestTransport: NoteSyncServing {
     }
 }
 
-private final class NoteSyncTestClock: @unchecked Sendable {
+final class NoteSyncTestClock: @unchecked Sendable {
     private let lock = NSLock()
-    private var value = Date(timeIntervalSince1970: 1000)
+    private var value: Date
+    init(_ start: Date = Date(timeIntervalSince1970: 1000)) { value = start }
     func read() -> Date { lock.lock(); defer { lock.unlock() }; return value }
     func advance(_ interval: TimeInterval) { lock.lock(); defer { lock.unlock() }; value.addTimeInterval(interval) }
 }
