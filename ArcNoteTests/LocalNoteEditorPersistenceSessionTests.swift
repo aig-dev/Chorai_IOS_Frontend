@@ -90,6 +90,30 @@ final class IsolatedEditorHandoffTests: XCTestCase {
                 document.querySelector('table')?.textContent.includes('音乐') === true
                 """) as? Bool == true
         }
+        let firstOpen = model.revision
+        let scrolled = try await web.callAsyncJavaScript("""
+            const wrapper = document.querySelector('table').closest('.tableWrapper');
+            wrapper.scrollLeft = 112;
+            const within = document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1;
+            return within && wrapper.scrollLeft > 0;
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(scrolled as? Bool, true, "handoff wide table")
+        XCTAssertEqual(firstOpen, model.revision, "horizontal scrolling is presentation only")
+        _ = try await web.evaluateJavaScript("""
+            document.querySelector('.bn-editor[contenteditable=true]').focus();
+            window.getSelection().collapse(document.querySelector('table tr:nth-child(2) td p'), 0);
+            """)
+        try await observe("handoff cell selection") { model.canPerform(.addTableRow) }
+        XCTAssertFalse(model.canPerform(.removeTableRow))
+        model.perform(.addTableRow)
+        try await observe("handoff inserted row") { model.canPerform(.removeTableRow) }
+        let wrote = try await web.evaluateJavaScript("document.execCommand('insertText', false, 'Take 2')")
+        XCTAssertEqual(wrote as? Bool, true)
+        try await observe("handoff row input") { store.draft.content.contains("Take 2") }
+        model.perform(.removeTableRow)
+        try await observe("handoff remove") { !store.draft.content.contains("Take 2") }
+        model.perform(.undo)
+        try await observe("handoff undo") { store.draft.content.contains("Take 2") }
         let before = model.revision
         let result = try await web.callAsyncJavaScript("""
             const editor = document.querySelector('.bn-editor[contenteditable=true]');

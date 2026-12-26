@@ -66,6 +66,8 @@ public enum BlockNoteEditorCommand: Equatable, Sendable, Codable {
     case toggleList(BlockNoteListType)
     case insertLink(url: String, text: String)
     case insertImage(url: String, alt: String)
+    case addTableRow
+    case removeTableRow
     case undo
     case redo
     case focus
@@ -134,6 +136,10 @@ public enum BlockNoteEditorCommand: Equatable, Sendable, Codable {
                 alt: try container.decode(String.self, forKey: .alt)
             )
 
+        case "addTableRow":
+            self = .addTableRow
+        case "removeTableRow":
+            self = .removeTableRow
         case "undo":
             self = .undo
         case "redo":
@@ -204,6 +210,10 @@ public enum BlockNoteEditorCommand: Equatable, Sendable, Codable {
             try container.encode(url, forKey: .url)
             try container.encode(alt, forKey: .alt)
 
+        case .addTableRow:
+            try container.encode("addTableRow", forKey: .type)
+        case .removeTableRow:
+            try container.encode("removeTableRow", forKey: .type)
         case .undo:
             try container.encode("undo", forKey: .type)
         case .redo:
@@ -230,7 +240,7 @@ public enum BlockNoteEditorCommand: Equatable, Sendable, Codable {
 
     var isMutation: Bool {
         switch self {
-        case .applyFormat, .setBlockType, .toggleList, .insertLink, .insertImage, .undo, .redo:
+        case .applyFormat, .setBlockType, .toggleList, .insertLink, .insertImage, .addTableRow, .removeTableRow, .undo, .redo:
             return true
         case .initialize, .focus, .blur, .requestSnapshot:
             return false

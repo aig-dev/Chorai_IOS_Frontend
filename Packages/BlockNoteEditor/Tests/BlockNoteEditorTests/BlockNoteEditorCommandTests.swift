@@ -64,6 +64,8 @@ final class BlockNoteEditorCommandTests: XCTestCase {
             (.toggleList(.checklist), #"{"listType":"checklist","type":"toggleList"}"#),
             (.insertLink(url: "https://example.com", text: "Example"), #"{"text":"Example","type":"insertLink","url":"https:\/\/example.com"}"#),
             (.insertImage(url: "https://example.com/image.png", alt: "Image"), #"{"alt":"Image","type":"insertImage","url":"https:\/\/example.com\/image.png"}"#),
+            (.addTableRow, #"{"type":"addTableRow"}"#),
+            (.removeTableRow, #"{"type":"removeTableRow"}"#),
             (.undo, #"{"type":"undo"}"#),
             (.redo, #"{"type":"redo"}"#),
             (.focus, #"{"type":"focus"}"#),

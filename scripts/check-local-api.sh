@@ -99,7 +99,7 @@ data = json.load(sys.stdin)
 print("Native", sys.argv[1], "tests", data["result"], data["passedTests"], "passed,", data["skippedTests"], "skipped")
 for failure in data.get("testFailures", []):
     text = failure["failureText"]
-    tags = ("handoff downloaded", "handoff ready", "handoff preview", "handoff inserted", "handoff synchronized", "chat login", "chat detail", "chat history", "chat send", "chat answer", "chat source", "chat save", "chat open", "decodingError", "unauthorized", "forbidden", "XCTAssert", "XCTUnwrap", "lacks private beta access", "serverError", "api(statusCode")
+    tags = ("handoff downloaded", "handoff ready", "handoff preview", "handoff wide table", "handoff cell selection", "handoff inserted row", "handoff row input", "handoff remove", "handoff undo", "handoff inserted", "handoff synchronized", "chat login", "chat detail", "chat history", "chat send", "chat answer", "chat source", "chat save", "chat open", "decodingError", "unauthorized", "forbidden", "XCTAssert", "XCTUnwrap", "lacks private beta access", "serverError", "api(statusCode")
     print(failure["testName"], next((tag for tag in tags if tag in text), "check isolated fixture"))
 if data["result"] != "Passed" or data["passedTests"] != int(sys.argv[2]) or data["skippedTests"]:
     sys.exit(1)' "$part" "$expected"

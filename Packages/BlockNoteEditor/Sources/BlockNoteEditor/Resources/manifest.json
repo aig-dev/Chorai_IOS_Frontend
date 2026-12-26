@@ -3,8 +3,8 @@
   "schemaVersion": 1,
   "blockNoteVersion": "0.50.0",
   "hashes": {
-    "editor.css": "bc7020cf5cce73bbc367d7b8f995281e75eb3575d19deb3a58e6659b9d8027d8",
-    "editor.js": "885abb2931a7aea582f43c8fec3143505bb603324d909095ae0d86e37868c807",
+    "editor.css": "f864f7f669164046a9088236a95b038b91aa9143f43bc5aa325ca808e7406ffe",
+    "editor.js": "3388297de385c97840b3032babe5d7329fc42d5e3ecaa23819040649295a300e",
     "index.html": "96c79b1e4cc861adf28146763f9dfbe511b5d2017f404922ad7339f73e885308"
   }
 }

@@ -2,6 +2,18 @@ import XCTest
 @testable import BlockNoteEditor
 
 final class BlockNoteEditorMessageStateTests: XCTestCase {
+    func testWorkerOnlyAdmitsKnownTableAvailabilityFlags() throws {
+        let message = BlockNoteBridgeEnvelope.capture([
+            "type": "selectionChanged",
+            "selectionState": ["blockType": "unsupported",
+                "table": ["canAdd": true, "canRemove": false, "ignored": ["untrusted"]] as [String: Any],
+                "formats": ["bold": false, "italic": false, "underline": false, "strike": false]] as [String: Any]
+        ] as [String: Any])
+        guard case let .selectionChanged(value) = try message.decode() else { return XCTFail("Missing selection") }
+        XCTAssertEqual(value.table?.canAdd, true)
+        XCTAssertEqual(value.table?.canRemove, false)
+    }
+
     func testReadyHandshakeRequiresInitializationAndMatchingVersions() {
         var state = BlockNoteEditorState(editable: true)
 

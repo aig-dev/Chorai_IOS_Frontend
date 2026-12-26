@@ -28,6 +28,13 @@ enum BlockNoteBridgeEnvelope: Sendable {
                     }
                     values["formats"] = .object(flags)
                 } else if selection["formats"] != nil { values["formats"] = .invalid }
+                if let table = selection["table"] as? [String: Any] {
+                    var flags = [String: BlockNoteBridgeValue]()
+                    for key in ["canAdd", "canRemove"] {
+                        if let value = table[key] { flags[key] = .scalar(value) }
+                    }
+                    values["table"] = .object(flags)
+                } else if selection["table"] != nil { values["table"] = .invalid }
                 result["selectionState"] = .object(values)
             } else { result["selectionState"] = .invalid }
         }

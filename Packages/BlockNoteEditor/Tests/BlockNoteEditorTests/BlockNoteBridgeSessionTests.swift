@@ -378,6 +378,8 @@ final class BlockNoteBridgeSessionTests: XCTestCase {
             editable: false
         )
         _ = session.request(.applyFormat(.bold))
+        _ = session.request(.addTableRow)
+        _ = session.request(.removeTableRow)
         _ = session.request(.focus)
         _ = session.navigationFinished()
 

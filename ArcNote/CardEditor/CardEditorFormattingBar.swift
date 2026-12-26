@@ -14,6 +14,8 @@ enum CardEditorFormattingCommand: String, CaseIterable, Identifiable {
     case checklist
     case inlineLink
     case inlineImage
+    case addTableRow
+    case removeTableRow
     case undo
     case redo
 
@@ -39,6 +41,8 @@ enum CardEditorFormattingCommand: String, CaseIterable, Identifiable {
         case .checklist: return "cardEditorFormatChecklist"
         case .inlineLink: return "cardEditorFormatInlineLink"
         case .inlineImage: return "cardEditorFormatInlineImage"
+        case .addTableRow: return "cardEditorAddTableRow"
+        case .removeTableRow: return "cardEditorRemoveTableRow"
         case .undo: return "cardEditorFormatUndo"
         case .redo: return "cardEditorFormatRedo"
         }
@@ -58,6 +62,8 @@ enum CardEditorFormattingCommand: String, CaseIterable, Identifiable {
         case .checklist: return "Checklist"
         case .inlineLink: return "Insert inline link"
         case .inlineImage: return "Insert inline image"
+        case .addTableRow: return "Add row below"
+        case .removeTableRow: return "Remove row"
         case .undo: return "Undo"
         case .redo: return "Redo"
         }
@@ -77,6 +83,8 @@ enum CardEditorFormattingCommand: String, CaseIterable, Identifiable {
         case .checklist: return "checklist"
         case .inlineLink: return "link"
         case .inlineImage: return "photo"
+        case .addTableRow: return "rectangle.stack.badge.plus"
+        case .removeTableRow: return "rectangle.stack.badge.minus"
         case .undo: return "arrow.uturn.backward"
         case .redo: return "arrow.uturn.forward"
         }
@@ -111,8 +119,15 @@ struct CardEditorFormattingBar: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    ForEach(CardEditorFormattingCommand.scrollableCommands) { command in
-                        commandButton(command)
+                    if model.selectionState?.table != nil {
+                        commandButton(.addTableRow)
+                        commandButton(.removeTableRow)
+                        commandButton(.undo)
+                        commandButton(.redo)
+                    } else {
+                        ForEach(CardEditorFormattingCommand.scrollableCommands) { command in
+                            commandButton(command)
+                        }
                     }
                 }
             }
@@ -184,7 +199,7 @@ struct CardEditorFormattingBar: View {
             return selection.blockType == .numbered
         case .checklist:
             return selection.blockType == .checklist
-        case .inlineLink, .inlineImage, .undo, .redo:
+        case .inlineLink, .inlineImage, .addTableRow, .removeTableRow, .undo, .redo:
             return false
         }
     }

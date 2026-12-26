@@ -56,10 +56,17 @@ public struct BlockNoteSelectionFormats: Codable, Equatable, Sendable {
 }
 
 public struct BlockNoteSelectionState: Codable, Equatable, Sendable {
+    public struct Table: Codable, Equatable, Sendable {
+        public let canAdd: Bool
+        public let canRemove: Bool
+    }
+
+    public let table: Table?
     public let blockType: BlockNoteSelectionBlockType
     public let formats: BlockNoteSelectionFormats
 
-    public init(blockType: BlockNoteSelectionBlockType, formats: BlockNoteSelectionFormats) {
+    public init(blockType: BlockNoteSelectionBlockType, formats: BlockNoteSelectionFormats, table: Table? = nil) {
+        self.table = table
         self.blockType = blockType
         self.formats = formats
     }

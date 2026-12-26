@@ -209,6 +209,8 @@ final class BlockNoteCardEditorModel: ObservableObject {
 
     func canPerform(_ command: CardEditorFormattingCommand) -> Bool {
         guard canMutate else { return false }
+        if command == .addTableRow { return selectionState?.table?.canAdd == true }
+        if command == .removeTableRow { return selectionState?.table?.canRemove == true }
         guard selectionState?.blockType == .unsupported else { return true }
         switch command {
         case .undo, .redo:
@@ -245,6 +247,10 @@ final class BlockNoteCardEditorModel: ObservableObject {
             onRequestInlineLink()
         case .inlineImage:
             onRequestInlineImage()
+        case .addTableRow:
+            controller.addTableRow()
+        case .removeTableRow:
+            controller.removeTableRow()
         case .undo:
             controller.undo()
         case .redo:

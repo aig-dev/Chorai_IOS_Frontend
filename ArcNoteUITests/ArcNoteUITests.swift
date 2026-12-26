@@ -3406,6 +3406,36 @@ final class ArcNoteUITests: XCTestCase {
         XCTAssertTrue(waitFor("cardEditorBodyWebView").exists)
     }
 
+    func testWideTableCellBringsRowControlsIntoTheExistingBar() {
+        launchCardEditorFixture(mode: "wide-table")
+        let web = waitFor("cardEditorBodyWebView")
+        XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 12))
+        let text = web.staticTexts["Music"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        let start = web.coordinate(withNormalizedOffset: .zero)
+        let y = text.frame.midY - web.frame.minY
+        start.withOffset(CGVector(dx: 285, dy: y)).press(forDuration: 0.08,
+            thenDragTo: start.withOffset(CGVector(dx: 48, dy: y)))
+        let owner = web.staticTexts["Jordan"].firstMatch
+        XCTAssertTrue(owner.waitForExistence(timeout: 10))
+        XCTAssertTrue(web.frame.contains(CGPoint(x: owner.frame.midX, y: owner.frame.midY)))
+        owner.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
+        let add = waitForButton("cardEditorAddTableRow")
+        let remove = waitForButton("cardEditorRemoveTableRow")
+        XCTAssertTrue(add.isEnabled)
+        XCTAssertFalse(remove.isEnabled)
+        captureVisual("wide-table")
+        add.tap()
+        XCTAssertTrue(remove.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        app.typeText("Another")
+        remove.tap()
+        XCTAssertTrue(remove.wait(for: \.isEnabled, toEqual: false, timeout: 8))
+        tap("cardEditorFormatUndo")
+        XCTAssertTrue(remove.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        captureVisual("wide-table-undo")
+    }
+
     func testCardEditorLoadsMindmapAndCanvasPhotoWithEditableText() {
         launchCardEditorFixture(mode: "note-tools")
         let webView = waitFor("cardEditorBodyWebView")

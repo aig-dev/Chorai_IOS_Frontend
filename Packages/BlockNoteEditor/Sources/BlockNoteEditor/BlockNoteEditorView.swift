@@ -65,6 +65,10 @@ public final class BlockNoteEditorController: ObservableObject {
         send(.insertImage(url: url, alt: alt))
     }
 
+    public func addTableRow() { send(.addTableRow) }
+
+    public func removeTableRow() { send(.removeTableRow) }
+
     public func undo() {
         send(.undo)
     }

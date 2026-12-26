@@ -542,6 +542,7 @@ private enum CardEditorShellFixtureMode: String {
     case bridgeFailure = "bridge-failure"
     case inlineImage = "inline-image"
     case noteTools = "note-tools"
+    case wideTable = "wide-table"
 }
 
 @MainActor
@@ -855,6 +856,21 @@ struct CardEditorShellFixtureScreen: View {
             )
         }
 
+        if mode == .wideTable {
+            let rows = [["Idea", "Next", "Owner"], ["Music", "Repeat", "Jordan"]].map { values in
+                ["cells": values.map { text -> [String: Any] in
+                    ["type": "tableCell", "props": ["textAlignment": "left", "colspan": 1, "rowspan": 1,
+                      "textColor": "default", "backgroundColor": "default"] as [String: Any],
+                     "content": [["type": "text", "text": text, "styles": [:]] as [String: Any]]]
+                }]
+            }
+            let table: [String: Any] = ["id": "table", "type": "table", "props": ["textColor": "default"],
+                "content": ["type": "tableContent", "headerRows": 1, "headerCols": 1,
+                            "columnWidths": [210, 200, 200], "rows": rows] as [String: Any], "children": []]
+            let bytes = try? JSONSerialization.data(withJSONObject: [table])
+            return .init(contentJSON: bytes.map { String(decoding: $0, as: UTF8.self) }, fallbackMarkdown: "Music")
+        }
+
         if mode == .noteTools {
             let json = #"""
             [
@@ -931,7 +947,7 @@ private extension CardEditorShellFixtureMode {
             return ["archive"]
         case .longTag:
             return ["this-is-an-intentionally-long-tag-that-must-compress"]
-        case .empty, .legacyHTML, .bridgeFailure, .inlineImage, .noteTools:
+        case .empty, .legacyHTML, .bridgeFailure, .inlineImage, .noteTools, .wideTable:
             return []
         }
     }
