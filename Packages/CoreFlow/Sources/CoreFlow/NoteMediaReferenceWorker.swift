@@ -97,7 +97,10 @@ public actor NoteMediaReferenceWorker {
         let refs = try references(in: note, scope: scope)
         let key = Key(scope: scope, localID: note.localID)
         if let indexed = entries[key]?.remoteReferences { return indexed }
-        let indexed = Dictionary(uniqueKeysWithValues: refs.map { (downloadID(assetID, $0), $0) })
+        // A retained, unsynced photo can be shown only through this draft's
+        // local attachment. It can never authorize a server download.
+        let remote = refs.filter { !$0.hasPrefix("local-note-attachment:") }
+        let indexed = Dictionary(uniqueKeysWithValues: remote.map { (downloadID(assetID, $0), $0) })
         if var saved = entries[key] {
             saved.remoteReferences = indexed
             saved.bytes += indexed.reduce(0) { $0 + $1.key.utf8.count + $1.value.utf8.count }

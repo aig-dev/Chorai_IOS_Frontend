@@ -51,7 +51,7 @@ public enum NoteSyncPayload {
         case "canvas":
             guard props.allSatisfy({ ["sceneData", "updatedAt"].contains($0.key) ||
                       ($0.value.isEmpty && ["assetId", "snapshotUrl"].contains($0.key)) }),
-                  let objects = canvasObjects(props["sceneData"]) else { return false }
+                  let objects = canvasScene(props["sceneData"])?.objects else { return false }
             return objects.allSatisfy { object in
                 switch object["type"] as? String {
                 case "card", "text": return true
@@ -68,20 +68,22 @@ public enum NoteSyncPayload {
         }
     }
 
-    private static func canvasObjects(_ raw: String?) -> [[String: Any]]? {
+    private static func canvasScene(_ raw: String?) -> (scene: [String: Any], objects: [[String: Any]])? {
         guard let raw, raw.unicodeScalars.count <= 524_288,
               let scene = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
               scene["version"] as? Int == 1, scene["strokes"] is [Any],
               Set(scene.keys).isSubset(of: ["version", "strokes", "objects", "connections", "updatedAt", "viewport"]),
               let objects = (scene["objects"] ?? []) as? [[String: Any]], objects.count <= 128 else { return nil }
-        return objects
+        return (scene, objects)
     }
 
     private static func canvasImageRef(_ object: [String: Any]) -> String? {
         guard object["type"] as? String == "image",
               Set(object.keys).isSubset(of: ["type", "x", "y", "id", "mediaRef"]),
               let ref = object["mediaRef"] as? String,
-              ref.range(of: #"\Amed_[0-9a-f]{16}\z"#, options: .regularExpression) != nil else { return nil }
+              ref.range(of: #"\Amed_[0-9a-f]{16}\z"#, options: .regularExpression) != nil ||
+              (ref.hasPrefix("local-note-attachment:") && UUID(uuidString: String(ref.dropFirst("local-note-attachment:".count))) != nil)
+        else { return nil }
         return ref
     }
 
@@ -96,6 +98,10 @@ public enum NoteSyncPayload {
               let document = try? documentObject(body) else { return body }
         var changed = false
         let result = try transformImages(document) { props in
+            if let ref = props["mediaRef"] as? String, ref.hasPrefix("local-note-attachment:"),
+               !attachments.contains(where: { localMediaRef(uploadID: $0.uploadID) == ref }) {
+                throw NoteLocalStoreError.invalidAttachment
+            }
             var value = props
             for key in ["url", "src"] {
                 guard let address = props[key] as? String, let url = URL(string: address), url.scheme?.lowercased() == NoteAttachmentFiles.previewScheme else { continue }
@@ -121,8 +127,8 @@ public enum NoteSyncPayload {
         return OfflineNoteBody(title: body.title, content: body.content, contentJSON: String(decoding: encoded, as: UTF8.self), tags: body.tags)
     }
 
-    /// The scene is an opaque string for synchronization. Only canonical
-    /// album image references are eligible for this note's media reader.
+    /// Only direct photo objects count. A blockId points to a separate image
+    /// block and must never be interpreted as a media or filesystem locator.
     public static func imageReferences(_ body: OfflineNoteBody) throws -> Set<String> {
         var refs = Set<String>()
         func collect(_ blocks: [[String: Any]]) {
@@ -134,7 +140,7 @@ public enum NoteSyncPayload {
                         refs.insert(ref)
                     }
                 case "canvas":
-                    if let objects = canvasObjects(props?["sceneData"] as? String) {
+                    if let objects = canvasScene(props?["sceneData"] as? String)?.objects {
                         refs.formUnion(objects.compactMap(canvasImageRef))
                     }
                 default: break
@@ -285,6 +291,27 @@ public enum NoteSyncPayload {
             try values.map { value in
                 var result = value
                 if value["type"] as? String == "image", let props = value["props"] as? [String: Any] { result["props"] = try change(props) }
+                if value["type"] as? String == "canvas", var props = value["props"] as? [String: Any],
+                   var canvas = canvasScene(props["sceneData"] as? String) {
+                    // A retained upload is referenced in the scene, never via a
+                    // second inline block. Reuse the same mapping for sync and
+                    // conflict copies. Untouched scenes stay byte-for-byte intact.
+                    var changed = false
+                    for i in canvas.objects.indices {
+                        guard let ref = canvasImageRef(canvas.objects[i]) else { continue }
+                        let replacement = try change(["mediaRef": ref])
+                        guard let mapped = replacement["mediaRef"] as? String, mapped != ref else { continue }
+                        canvas.objects[i]["mediaRef"] = mapped
+                        guard canvasImageRef(canvas.objects[i]) == mapped else { throw NoteLocalStoreError.invalidAttachment }
+                        changed = true
+                    }
+                    if changed {
+                        canvas.scene["objects"] = canvas.objects
+                        let data = try JSONSerialization.data(withJSONObject: canvas.scene, options: [.sortedKeys, .withoutEscapingSlashes])
+                        props["sceneData"] = String(decoding: data, as: UTF8.self)
+                        result["props"] = props
+                    }
+                }
                 if let children = value["children"] as? [[String: Any]] { result["children"] = try blocks(children) }
                 return result
             }

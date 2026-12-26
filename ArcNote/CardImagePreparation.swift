@@ -1,6 +1,7 @@
 import CoreFlow
 import Foundation
 import UIKit
+import PhotosUI
 
 /// One encoder for native image entry points. UIImage is captured as an immutable
 /// value; no UIKit view or mutable store crosses this execution boundary.
@@ -87,5 +88,69 @@ private final class JPEGOperation: Operation, @unchecked Sendable {
         continuation = nil
         stateLock.unlock()
         completion?.resume(with: result)
+    }
+}
+
+/// The picker reads only the user's selection. Dismissal or an editor teardown
+/// resolves that one request without leaving a callback in the next note.
+@MainActor
+final class CanvasPhotoPicker: NSObject, PHPickerViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
+    private var pending: CheckedContinuation<UIImage?, Error>?
+    private weak var picker: PHPickerViewController?
+    private var loading: Progress?
+
+    func choose(from owner: UIViewController) async throws -> CardEditingImage? {
+        try Task.checkCancellation()
+        guard owner.viewIfLoaded?.window != nil, owner.presentedViewController == nil else { throw CancellationError() }
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let sheet = PHPickerViewController(configuration: config)
+        picker = sheet
+        sheet.delegate = self
+        let image = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                pending = continuation
+                owner.present(sheet, animated: true)
+                sheet.presentationController?.delegate = self
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancel() }
+        }
+        try Task.checkCancellation()
+        guard let image else { return nil }
+        return try await CardImagePreparation.shared.jpeg(image, quality: 0.9, filename: "canvas.jpg")
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        guard self.picker === picker, pending != nil else { return }
+        picker.dismiss(animated: true)
+        self.picker = nil
+        guard let provider = results.first?.itemProvider else { finish(.success(nil)); return }
+        loading = provider.loadObject(ofClass: UIImage.self) { [weak self] value, _ in
+            let image = value as? UIImage
+            Task { @MainActor in
+                if let image { self?.finish(.success(image)) }
+                else { self?.finish(.failure(CardImagePreparation.PreparationError.encodingFailed)) }
+            }
+        }
+    }
+
+    func presentationControllerDidDismiss(_ controller: UIPresentationController) {
+        if controller.presentedViewController === picker { finish(.success(nil)) }
+    }
+
+    private func cancel() {
+        loading?.cancel()
+        picker?.dismiss(animated: false)
+        finish(.failure(CancellationError()))
+    }
+
+    private func finish(_ result: Result<UIImage?, Error>) {
+        loading = nil
+        picker = nil
+        let continuation = pending
+        pending = nil
+        continuation?.resume(with: result)
     }
 }

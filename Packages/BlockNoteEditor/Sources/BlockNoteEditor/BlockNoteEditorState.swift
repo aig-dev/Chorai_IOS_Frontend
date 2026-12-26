@@ -340,7 +340,11 @@ struct BlockNoteEditorBridgeSession: Sendable {
     private var canvasPreviews: [String: String] {
         guard document.profile == .standard, document.contentJSON?.contains("sceneData") == true else { return [:] }
         return document.displayURLsByMediaReference.filter { ref, locator in
-            ref.range(of: #"\Amed_[0-9a-f]{16}\z"#, options: .regularExpression) != nil &&
+            if ref.hasPrefix("local-note-attachment:") {
+                let id = String(ref.dropFirst("local-note-attachment:".count))
+                return UUID(uuidString: id) != nil && locator == "chorai-note-media://attachment/" + id
+            }
+            return ref.range(of: #"\Amed_[0-9a-f]{16}\z"#, options: .regularExpression) != nil &&
             locator.range(of: #"\Achorai-note-media://(?:attachment/[A-Za-z0-9_-]{1,128}|[0-9a-f-]{36}/\#(ref))\z"#, options: .regularExpression) != nil
         }
     }

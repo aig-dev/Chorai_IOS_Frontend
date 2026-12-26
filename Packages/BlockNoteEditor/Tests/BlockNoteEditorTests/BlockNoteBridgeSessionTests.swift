@@ -4,6 +4,24 @@ import XCTest
 
 final class BlockNoteBridgeSessionTests: XCTestCase {
 
+    func testOfflineCanvasPhotoHasAnExactAttachmentBindingAndNoDisplayURLInTheBody() throws {
+        let id = UUID().uuidString
+        let ref = NoteSyncPayload.localMediaRef(uploadID: id)
+        let preview = try NoteAttachmentFiles.previewURL(uploadID: id).absoluteString
+        let wrong = NoteSyncPayload.localMediaRef(uploadID: UUID().uuidString)
+        let raw = #"[{"id":"b","type":"canvas","props":{"sceneData":"{\"version\":1,\"strokes\":[],\"objects\":[{\"id\":\"p\",\"type\":\"image\",\"x\":0.5,\"y\":0.6,\"mediaRef\":\"\#(ref)\"}]}"}}]"#
+        let input = BlockNoteInitialDocument(contentJSON: raw, fallbackMarkdown: "",
+            displayURLsByMediaReference: [ref: preview, wrong: preview, "local-note-attachment:other": preview])
+        var session = BlockNoteEditorBridgeSession(document: input, editable: true)
+        let command = try XCTUnwrap(session.navigationFinished().commands.first)
+        let data = try JSONEncoder().encode(command)
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(payload["canvasPreviews"] as? [String: String], [ref: preview])
+        let body = try XCTUnwrap(payload["documentJSON"] as? String)
+        XCTAssertTrue(body.contains(ref))
+        XCTAssertFalse(body.contains(preview))
+    }
+
     func testNoteToolAtomsNeverGainContentOrPersistPrivateDisplayURLs() throws {
         let ref = "med_0123456789abcdef"
         let preview = "chorai-note-media://attachment/photo"

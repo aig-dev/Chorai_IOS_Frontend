@@ -65,6 +65,101 @@ final class NoteSyncCoordinatorTests: XCTestCase {
         }
     }
 
+    private func canvasBody(_ ref: String) throws -> OfflineNoteBody {
+        let scene = #"{"version":1,"strokes":[],"objects":[{"id":"a","type":"image","mediaRef":"\#(ref)","x":0.2,"y":0.25},{"id":"b","type":"text","text":"Idea","x":0.7,"y":0.4}],"connections":[{"id":"e","source":"a","target":"b"}],"viewport":{"x":0,"y":0,"zoom":1}}"#
+        let block: [String: Any] = ["type": "canvas", "id": "sheet", "props": ["sceneData": scene], "children": []]
+        return OfflineNoteBody(content: "Idea", contentJSON: String(decoding: try JSONSerialization.data(withJSONObject: [block]), as: UTF8.self))
+    }
+
+    func testCanvasUsesOnlyTheRetainedPhotoAfterAnOfflineReplacementAndReplay() async throws {
+        let store = try await open()
+        let files = try NoteAttachmentFiles(directoryURL: store.directoryURL.appendingPathComponent("attachments"))
+        let old = try files.retain(data: Data([2]), filename: "old.jpg", mimeType: "image/jpeg")
+        let new = try files.retain(data: Data([3]), filename: "new.jpg", mimeType: "image/jpeg")
+        let ref = NoteSyncPayload.localMediaRef(uploadID: new.uploadID)
+        let draft = try canvasBody(ref)
+        XCTAssertEqual(try NoteSyncPayload.imageReferences(draft), [ref])
+        XCTAssertThrowsError(try NoteSyncPayload.remoteDocument(body: draft, attachments: [old]))
+        XCTAssertThrowsError(try NoteSyncPayload.remoteDocument(body: draft, attachments: [new]))
+        let local = try await store.create(body: try canvasBody(NoteSyncPayload.localMediaRef(uploadID: old.uploadID)))
+        _ = try await store.retainAttachment(localID: local.localID, attachment: old)
+        do {
+            _ = try await store.saveEditorBody(localID: local.localID, body: draft, creatingIfMissing: false, observedBodyRevision: nil)
+            XCTFail("Accepted a photo owned by another draft")
+        } catch { XCTAssertEqual(error as? NoteLocalStoreError, .invalidAttachment) }
+        _ = try await store.retainAttachment(localID: local.localID, attachment: new)
+        _ = try await store.saveEditorBody(localID: local.localID, body: draft, creatingIfMissing: false, observedBodyRevision: nil)
+        try await store.close()
+        let reopened = try await open()
+        let retained = try await reopened.note(localID: local.localID)
+        XCTAssertEqual(retained?.body, draft)
+        let service = NoteSyncTestTransport(scope: scope)
+        await service.overrideManifest(.init(protocolVersion: 3, complete: true, notes: []))
+        await service.loseNextAcknowledgment()
+        let sync = try NoteSyncCoordinator(store: reopened, service: service)
+        await sync.resume()
+        await sync.synchronize()
+        await sync.synchronize(forceRetry: true)
+        let saved = try unwrap(try await reopened.note(localID: local.localID))
+        let uploads = await service.uploadIDs
+        let commits = await service.commitCount
+        XCTAssertEqual(uploads, [new.uploadID])
+        XCTAssertEqual(commits, 1)
+        XCTAssertTrue(saved.isSynchronized)
+        let sent = await service.operations
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(sent.first).requestBody) as? [String: Any])
+        let raw = try XCTUnwrap(payload["content_json"] as? String)
+        let media = try XCTUnwrap(saved.attachments.first(where: { $0.uploadID == new.uploadID })?.mediaRef)
+        XCTAssertFalse(raw.contains("local-note-attachment"))
+        XCTAssertEqual(try NoteSyncPayload.imageReferences(.init(content: "", contentJSON: raw)), [media])
+        let document = try NoteSyncPayload.documentObject(.init(content: "", contentJSON: raw))
+        let block = try XCTUnwrap((document["blocks"] as? [[String: Any]])?.first)
+        let scene = try XCTUnwrap((block["props"] as? [String: String])?["sceneData"])
+        let data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(scene.utf8)) as? [String: Any])
+        XCTAssertEqual((data["connections"] as? [[String: String]])?.first?["target"], "b")
+        XCTAssertEqual((data["objects"] as? [[String: Any]])?.first?["x"] as? Double, 0.2)
+        await sync.suspend()
+        try await reopened.close()
+    }
+
+    func testCanvasConflictCopyRetainsPixelsButObtainsItsOwnUploadAuthority() async throws {
+        let store = try await open()
+        let service = NoteSyncTestTransport(scope: scope)
+        let files = try NoteAttachmentFiles(directoryURL: store.directoryURL.appendingPathComponent("attachments"))
+        let ref = "med_0123456789abcdef"
+        var photo = try files.retain(data: Data([4, 5]), filename: "source.jpg", mimeType: "image/jpeg")
+        photo.mediaRef = ref
+        let remote = NoteSyncTestTransport.snapshot("remote", token: "v1", text: "old", isPublic: true)
+        let local = try unwrap(try await store.applyRemote(remote, localID: nil, expectedGeneration: nil))
+        let dirty = try await store.saveBody(localID: local.localID, body: try canvasBody(ref), attachments: [photo])
+        let changed = NoteSyncTestTransport.snapshot("remote", token: "v2", text: "other device", isPublic: true)
+        _ = try await store.applyRemote(changed, localID: local.localID, expectedGeneration: dirty.generation)
+        let sync = try NoteSyncCoordinator(store: store, service: service)
+        let copy = try await sync.saveLocalAsNewNote(localID: local.localID)
+        let retained = try XCTUnwrap(copy.attachments.first)
+        XCTAssertFalse(copy.isPublic)
+        XCTAssertNil(copy.serverAssetID)
+        XCTAssertNil(retained.mediaRef)
+        XCTAssertNotEqual(retained.uploadID, photo.uploadID)
+        XCTAssertEqual(try files.read(retained), Data([4, 5]))
+        XCTAssertEqual(try NoteSyncPayload.imageReferences(copy.body), [NoteSyncPayload.localMediaRef(uploadID: retained.uploadID)])
+        XCTAssertFalse(copy.body.contentJSON?.contains(ref) ?? true)
+        let original = try await store.note(localID: local.localID)
+        XCTAssertEqual(original?.body.content, "other device")
+        XCTAssertTrue(original?.isPublic == true)
+        try await store.close()
+    }
+
+    func testRetainedCanvasPhotoCanNeverBecomeARemoteDownloadLocator() async throws {
+        let ref = NoteSyncPayload.localMediaRef(uploadID: UUID().uuidString)
+        var note = OfflineNote(localID: "note", body: try canvasBody(ref))
+        note.serverAssetID = "asset"
+        let worker = NoteMediaReferenceWorker()
+        let download = NoteAttachmentFiles.downloadID(assetID: "asset", mediaRef: ref)
+        let matched = try await worker.remoteReference(previewUploadID: download, in: note, scope: scope)
+        XCTAssertNil(matched)
+    }
+
     func testCanvasAlbumReferenceSurvivesAnAdjacentEditAndStaysScoped() throws {
         let ref = "med_0123456789abcdef"
         let scene = #"{"version":1,"strokes":[],"objects":[{"id":"c","type":"image","x":0.3,"y":0.5,"mediaRef":"med_0123456789abcdef"},{"id":"p","type":"image","x":0.6,"y":0.1,"blockId":"photo"}]}"#

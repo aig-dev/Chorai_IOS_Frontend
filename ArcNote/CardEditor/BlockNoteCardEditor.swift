@@ -30,6 +30,7 @@ final class BlockNoteCardEditorModel: ObservableObject {
     @Published private(set) var controller: BlockNoteEditorController
     private(set) var initialDocument: BlockNoteInitialDocument
     let localImageSource: BlockNoteLocalImageSource?
+    let pickCanvasPhoto: BlockNoteCanvasPhotoPicker?
     private(set) var editorInstanceID: UUID
     let isInitiallyEditable: Bool
 
@@ -53,6 +54,7 @@ final class BlockNoteCardEditorModel: ObservableObject {
         initialCompatibilityBlock: String? = nil,
         localImageSource: BlockNoteLocalImageSource? = nil,
         onDocumentChanged: @escaping (BlockNoteDocumentRevision) -> Void = { _ in },
+        pickCanvasPhoto: BlockNoteCanvasPhotoPicker? = nil,
         onCompatibilityBlocked: @escaping (String) -> Void = { _ in },
         onRequestCardLink: @escaping () -> Void = {},
         onRequestInlineLink: @escaping () -> Void = {},
@@ -61,6 +63,7 @@ final class BlockNoteCardEditorModel: ObservableObject {
         controller = BlockNoteEditorController()
         initialDocument = document
         self.localImageSource = localImageSource
+        self.pickCanvasPhoto = pickCanvasPhoto
         editorInstanceID = UUID()
         revision = max(0, initialRevision)
         sessionRevisionBase = max(0, initialRevision)
@@ -340,6 +343,7 @@ struct BlockNoteCardEditor: View {
             minimumWritingHeight: fillsWritingPage ? Double(minimumHeight) : 0,
             controller: model.controller,
             localImageSource: model.localImageSource,
+            pickCanvasPhoto: model.pickCanvasPhoto,
             onEvent: { [editorInstanceID = model.editorInstanceID] event in
                 model.receive(event, from: editorInstanceID)
             }

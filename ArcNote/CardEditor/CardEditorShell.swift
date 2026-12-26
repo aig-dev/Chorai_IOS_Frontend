@@ -510,6 +510,14 @@ import UIKit
 @MainActor
 private final class CardEditorShellFixtureActionRouter: ObservableObject {
     @Published var didServeCanvasPhoto = false
+    var pickedPhotos: [URL: Data] = [:]
+
+    func pickCanvasPhoto(from presenter: UIViewController) async throws -> URL? {
+        guard let image = try await CanvasPhotoPicker().choose(from: presenter) else { return nil }
+        let url = try NoteAttachmentFiles.previewURL(uploadID: UUID().uuidString)
+        pickedPhotos[url] = image.data
+        return url
+    }
     @Published var hasPendingChanges = false
     private(set) var hasBodyInteraction = false
     var onRequestInlineImage: () -> Void = {}
@@ -592,6 +600,7 @@ struct CardEditorShellFixtureScreen: View {
             initiallyFocused: false,
             initialCompatibilityBlock: blockedCode,
             localImageSource: mode == .noteTools ? BlockNoteLocalImageSource(scheme: "chorai-note-media") { url in
+                if let data = actionRouter.pickedPhotos[url] { return (data, "image/jpeg") }
                 guard url.absoluteString == "chorai-note-media://attachment/canvas-photo" else {
                     throw URLError(.noPermissionsToReadFile)
                 }
@@ -604,6 +613,7 @@ struct CardEditorShellFixtureScreen: View {
                 guard document.revision > 0, actionRouter.hasBodyInteraction || mode == .noteTools else { return }
                 actionRouter.markDirty()
             },
+            pickCanvasPhoto: actionRouter.pickCanvasPhoto,
             onRequestInlineImage: actionRouter.requestInlineImage
         )
         if mode == .bridgeFailure {

@@ -3488,6 +3488,96 @@ final class ArcNoteUITests: XCTestCase {
         captureVisual("map-figure")
     }
 
+    func testCanvasSelectsASyntheticLibraryPhotoAndReopensIt() throws {
+        guard ProcessInfo.processInfo.environment["CHORAI_UI_TEST_PHOTO_FIXTURE"] == "1" else {
+            throw XCTSkip("Requires a dedicated simulator seeded with synthetic photos")
+        }
+        launchCardEditorFixture(mode: "note-tools")
+        func button(_ english: String, _ chinese: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label IN %@", [english, chinese])).firstMatch
+        }
+        let open = button("Open canvas", "打开画布")
+        XCTAssertTrue(open.waitForExistence(timeout: 12))
+        open.tap()
+        let add = button("Add photo", "添加图片")
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        let picker = app.images.matching(NSPredicate(
+            format: "label CONTAINS[c] %@ OR label CONTAINS %@", "Screenshot", "截屏"
+        )).firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 12))
+        // Photos exposes the thumbnail as an accessibility image inside
+        // the grid. The enclosing grid owns the touch target.
+        let tile = picker.frame
+        XCTAssertTrue(app.frame.contains(tile))
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: tile.midX, dy: tile.midY)).tap()
+        let replace = button("Replace photo", "换图")
+        XCTAssertTrue(replace.waitForExistence(timeout: 15))
+        XCTAssertEqual(app.switches.matching(identifier: "Canvas photo").count, 2)
+        captureVisual("canvas-selected")
+        button("Done", "完成").tap()
+        waitForLabel("cardEditorLeadingAction", expected: "Save note")
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        open.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.switches.matching(identifier: "Canvas photo").count, 2)
+        button("Done", "完成").tap()
+    }
+
+    func testCanvasFullScreenKeepsOneEditorAndPhotoSelection() {
+        launchCardEditorFixture(mode: "note-tools")
+        let web = waitFor("cardEditorBodyWebView")
+        func button(_ english: String, _ chinese: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label IN %@", [english, chinese])).firstMatch
+        }
+        let open = button("Open canvas", "打开画布")
+        XCTAssertTrue(open.waitForExistence(timeout: 12))
+        let initial = waitForButton("cardEditorLeadingAction").label
+        let originalWidth = web.frame.width
+        let originalWebElements = app.webViews.count
+        open.tap()
+        let done = button("Done", "完成")
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        let stage = app.webViews.firstMatch
+        XCTAssertGreaterThan(stage.frame.width, originalWidth + 30)
+        XCTAssertGreaterThan(stage.frame.height, app.frame.height * 0.75)
+        XCTAssertEqual(app.webViews.count, originalWebElements)
+        captureVisual("canvas-first")
+        done.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        XCTAssertEqual(waitForButton("cardEditorLeadingAction").label, initial)
+        XCTAssertEqual(web.frame.width, originalWidth, accuracy: 1)
+        open.tap()
+        let photo = app.switches["Canvas photo"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 8))
+        photo.tap()
+        let replace = button("Replace photo", "换图")
+        XCTAssertTrue(replace.waitForExistence(timeout: 8))
+        replace.tap()
+        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "取消", "Close", "关闭"])).firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+        XCTAssertTrue(waitForEnabled(replace).exists)
+        XCTAssertTrue(photo.exists)
+        done.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        XCTAssertEqual(waitForButton("cardEditorLeadingAction").label, initial)
+        open.tap()
+        let text = app.switches["Capture"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 8))
+        let start = text.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let before = text.frame
+        start.press(forDuration: 0.14, thenDragTo: start.withOffset(CGVector(dx: 48, dy: 90)))
+        XCTAssertGreaterThan(text.frame.midX, before.midX + 30)
+        XCTAssertGreaterThan(text.frame.midY, before.midY + 60)
+        captureVisual("canvas-moved")
+        done.tap()
+        waitForLabel("cardEditorLeadingAction", expected: "Save note")
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+    }
+
     func testCardEditorLoadsMindmapAndCanvasPhotoWithEditableText() {
         launchCardEditorFixture(mode: "note-tools")
         let webView = waitFor("cardEditorBodyWebView")

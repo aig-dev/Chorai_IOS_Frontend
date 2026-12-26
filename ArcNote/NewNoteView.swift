@@ -279,6 +279,20 @@ private struct CardEditorSessionView: View {
                         revision: revision.revision
                     )
                 },
+                pickCanvasPhoto: { presenter in
+                    let generation = AuthManager.shared.sessionGeneration
+                    @MainActor func checkSession() throws {
+                        try Task.checkCancellation()
+                        guard AuthManager.shared.sessionGeneration == generation,
+                              localNotes.library.scope == localEditingService.scope else { throw CancellationError() }
+                    }
+                    try checkSession()
+                    guard let image = try await CanvasPhotoPicker().choose(from: presenter) else { return nil }
+                    try checkSession()
+                    let retained = try await editingStore.uploadInlineImage(image)
+                    try checkSession()
+                    return retained.url
+                },
                 onRequestCardLink: router.requestCardLink,
                 onRequestInlineLink: router.requestInlineLink,
                 onRequestInlineImage: router.requestInlineImage

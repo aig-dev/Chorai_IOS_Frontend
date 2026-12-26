@@ -200,7 +200,7 @@ import WebKit
 
 public struct BlockNoteEditorView: UIViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
-    public typealias UIViewType = WKWebView
+    public typealias UIViewType = UIView
     public typealias Coordinator = BlockNoteEditorCoordinator
 
     private let document: BlockNoteInitialDocument
@@ -209,6 +209,7 @@ public struct BlockNoteEditorView: UIViewRepresentable {
     private let minimumWritingHeight: Double
     private let controller: BlockNoteEditorController
     private let localImageSource: BlockNoteLocalImageSource?
+    private let pickCanvasPhoto: BlockNoteCanvasPhotoPicker?
     private let onEvent: @MainActor (BlockNoteEditorEvent) -> Void
 
     public init(
@@ -218,6 +219,7 @@ public struct BlockNoteEditorView: UIViewRepresentable {
         minimumWritingHeight: Double = 0,
         controller: BlockNoteEditorController,
         localImageSource: BlockNoteLocalImageSource? = nil,
+        pickCanvasPhoto: BlockNoteCanvasPhotoPicker? = nil,
         onEvent: @escaping @MainActor (BlockNoteEditorEvent) -> Void
     ) {
         self.document = document
@@ -226,6 +228,7 @@ public struct BlockNoteEditorView: UIViewRepresentable {
         self.minimumWritingHeight = minimumWritingHeight
         self.controller = controller
         self.localImageSource = localImageSource
+        self.pickCanvasPhoto = pickCanvasPhoto
         self.onEvent = onEvent
     }
 
@@ -239,22 +242,27 @@ public struct BlockNoteEditorView: UIViewRepresentable {
         )
     }
 
-    public func makeUIView(context: Context) -> WKWebView {
+    public func makeUIView(context: Context) -> UIView {
         let webView = context.coordinator.makeWebView(
             fontScale: fontScale,
             minimumWritingHeight: minimumWritingHeight
         )
-        webView.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
-        return webView
+        let standard = document.profile == .standard
+        let host = BlockNoteCanvasHost(web: webView, canEdit: { [weak coordinator = context.coordinator] in
+            standard && coordinator?.canEditCanvas == true
+        }, pick: pickCanvasPhoto)
+        context.coordinator.canvasHost = host
+        host.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
+        return host
     }
 
-    public func updateUIView(_ webView: WKWebView, context: Context) {
+    public func updateUIView(_ webView: UIView, context: Context) {
         context.coordinator.updateEventHandler(onEvent)
         context.coordinator.updateMinimumWritingHeight(minimumWritingHeight)
         webView.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
     }
 
-    public static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+    public static func dismantleUIView(_ webView: UIView, coordinator: Coordinator) {
         coordinator.teardown()
     }
 }

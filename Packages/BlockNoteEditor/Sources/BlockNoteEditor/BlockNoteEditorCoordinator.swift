@@ -185,6 +185,10 @@ public final class BlockNoteEditorCoordinator: NSObject {
     private var mailbox: BlockNoteBridgeMailbox?
     private var mutationAllowed = false
     private weak var webView: WKWebView?
+    #if canImport(UIKit)
+    weak var canvasHost: BlockNoteCanvasHost?
+    var canEditCanvas: Bool { mutationAllowed && !isTornDown }
+    #endif
     private var navigationGate: BlockNoteNavigationGate?
     private var isTornDown = false
     private var focusObservationRevision = 0
@@ -361,6 +365,9 @@ public final class BlockNoteEditorCoordinator: NSObject {
         resourceAttachmentID = UUID()
         resourceValidationTask?.cancel()
         resourceValidationTask = nil
+        #if canImport(UIKit)
+        canvasHost?.detach()
+        #endif
         localImageHandler?.close()
 
         webView?.stopLoading()

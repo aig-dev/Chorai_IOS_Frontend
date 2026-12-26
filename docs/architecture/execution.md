@@ -10,7 +10,11 @@ The protocol 3 client accepts inline tables, mind maps and canvas blocks. It pre
 
 The table uses the keyboard bar for row actions. Outline and diagram share one graph. Only validated topic edits enter the body. Switching views, an unfinished new row or a reparse with identical JSON and fallback text keeps the last revision. The native scroll view reveals the active topic above the keyboard.
 
-Set `CHORAI_EDITOR_HANDOFF=1` on the isolated API command below with the adjacent Web dependencies installed. The additional hosted test verifies actual canvas image decoding, mind map SVG and table content in the bundled WKWebView. It edits the outline, table and surrounding text through the editor and waits for a synchronized local record. Separate Web processes create and reopen that note. The runner requires both receipts.
+In an ordinary note, full-screen canvas uses the same WKWebView and the existing document channel. Its main frame can request open, close and one selection from the native photo picker. The picker never accepts a file or note identifier from JavaScript. The app checks the active scope, prepares a JPEG off the main actor and retains it with the current note. An editable canvas can move an object, insert a photo or replace one in place. Closing the surface or tearing down the editor cancels a pending selection.
+
+An offline canvas may reference a retained local upload UUID. Only a matching attachment and preview URL authorize that binding. The ordinary Web reader and the server never accept this local representation. Synchronization resolves the reference before freezing the request. Conflict copies retain the photo under a new upload identity. Canvas and inline images share the twelve occurrence budget. Untouched strokes, links, positions, manual layout and viewport travel with the note.
+
+Set `CHORAI_EDITOR_HANDOFF=1` on the isolated API command below with the adjacent Web dependencies installed. The additional hosted test verifies actual canvas image decoding, mind map SVG and table content in the bundled WKWebView. It edits the outline, table, canvas and surrounding text, adds and replaces synthetic photos and waits for a synchronized local record. Separate Web processes create and reopen that note. The runner requires both receipts.
 
 ## Sign in with Apple and account recovery
 

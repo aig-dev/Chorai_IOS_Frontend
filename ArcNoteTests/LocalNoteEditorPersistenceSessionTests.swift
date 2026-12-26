@@ -78,6 +78,60 @@ final class IsolatedEditorHandoffTests: XCTestCase {
         try await waitFor("[data-ios-mindmap=map] svg")
     }
 
+    private func exerciseCanvas(_ web: WKWebView, model: BlockNoteCardEditorModel, store: CardEditingStore) async throws {
+        func click(_ selector: String) async throws {
+            try await observe("handoff canvas control") {
+                try await web.evaluateJavaScript("!!document.querySelector('\(selector)')") as? Bool == true
+            }
+            _ = try await web.evaluateJavaScript("document.querySelector('\(selector)').click()")
+        }
+        func rendered(_ width: Int, selector: String) async throws {
+            try await observe("handoff canvas photo \(width)") {
+                try await web.evaluateJavaScript("""
+                    Array.from(document.querySelectorAll('\(selector) img')).some(img => img.naturalWidth === \(width))
+                    """) as? Bool == true
+            }
+        }
+        let before = try await model.requestSnapshot()
+        try await click(".ios-canvas .ios-tool-heading button")
+        try await rendered(16, selector: ".canvas-stage")
+        let window = try XCTUnwrap(web.window)
+        func views(_ view: UIView) -> [WKWebView] {
+            if let value = view as? WKWebView { return [value] }
+            return view.subviews.flatMap { views($0) }
+        }
+        XCTAssertEqual(views(window), [web], "handoff canvas single editor")
+        try await click("[data-close-canvas]")
+        try await observe("handoff canvas return") {
+            try await web.evaluateJavaScript("!document.querySelector('.canvas-stage')") as? Bool == true
+        }
+        let unchanged = try await model.requestSnapshot()
+        XCTAssertEqual(views(window), [web], "handoff canvas single editor")
+        XCTAssertEqual(unchanged.revision, before.revision, "handoff canvas presentation")
+        XCTAssertTrue(unchanged.contentJSON == before.contentJSON)
+        try await click(".ios-canvas .ios-tool-heading button")
+        try await click("[data-canvas-object=caption]")
+        _ = try await web.evaluateJavaScript("""
+            document.querySelector('[data-canvas-object=caption]').dispatchEvent(
+                new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}))
+            """)
+        try await click("[data-canvas-object=picture]")
+        try await click("[data-photo-action=replace]")
+        try await rendered(22, selector: "[data-canvas-object=picture]")
+        try await rendered(16, selector: "[data-canvas-object=kept]")
+        try await click("[data-canvas-object=caption]")
+        try await click("[data-photo-action=add]")
+        try await rendered(24, selector: ".canvas-stage")
+        try await click("[data-close-canvas]")
+        try await rendered(22, selector: ".ios-canvas-preview")
+        try await rendered(24, selector: ".ios-canvas-preview")
+        let updated = try await model.requestSnapshot()
+        XCTAssertTrue(updated.contentJSON.contains("local-note-attachment:"), "handoff retained photo")
+        XCTAssertFalse(updated.contentJSON.contains("chorai-note-media:"))
+        XCTAssertGreaterThan(updated.revision, before.revision)
+        try await observe("handoff canvas changed") { store.bodyRevision == updated.revision }
+    }
+
     func testEditWebNoteThroughBundledEditorAndSynchronize() async throws {
         struct Fixture: Decodable {
             let origin, account_id, phone, password, asset_id: String
@@ -114,6 +168,7 @@ final class IsolatedEditorHandoffTests: XCTestCase {
         let store = CardEditingStore(cardID: fixture.asset_id, draft: draft,
             bodyRevision: Int(note.bodyRevision), backgroundMediaRef: note.backgroundMediaRef,
             links: [], service: service, preservesLocalDrafts: true)
+        var picked = 0
         let model = BlockNoteCardEditorModel(
             document: .existingCard(contentJSON: draft.contentJSON, fallbackMarkdown: draft.content,
                 displayURLsByMediaReference: urls),
@@ -124,6 +179,18 @@ final class IsolatedEditorHandoffTests: XCTestCase {
             onDocumentChanged: { change in
                 _ = store.applyBodyRevision(content: change.fallbackMarkdown, contentJSON: change.contentJSON,
                     revision: change.revision)
+            },
+            pickCanvasPhoto: { _ in
+                picked += 1
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                let size = CGSize(width: picked == 1 ? 22 : 24, height: 20)
+                let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                    (picked == 1 ? UIColor.red : UIColor.blue).setFill()
+                    context.fill(CGRect(origin: .zero, size: size))
+                }
+                let prepared = try await CardImagePreparation.shared.jpeg(image, quality: 0.9, filename: "canvas.jpg")
+                return try await store.uploadInlineImage(prepared).url
             })
         let host = UIHostingController(rootView: BlockNoteCardEditor(model: model))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -136,13 +203,15 @@ final class IsolatedEditorHandoffTests: XCTestCase {
         let web = try XCTUnwrap(editorWebView(in: host.view))
         try await observe("handoff preview") {
             try await web.evaluateJavaScript("""
-                document.querySelector('[data-ios-readonly-block="canvas"] img')?.naturalWidth === 16 &&
+                document.querySelector('.ios-canvas-preview img')?.naturalWidth === 16 &&
                 !!document.querySelector('[data-ios-mindmap="map"] svg') &&
                 document.querySelector('table')?.textContent.includes('音乐') === true
                 """) as? Bool == true
         }
         let firstOpen = model.revision
         try await exerciseOutline(web, model: model, store: store)
+        try await exerciseCanvas(web, model: model, store: store)
+        XCTAssertEqual(picked, 2)
         let beforeScroll = model.revision
         XCTAssertGreaterThan(beforeScroll, firstOpen)
         let scrolled = try await web.callAsyncJavaScript("""
