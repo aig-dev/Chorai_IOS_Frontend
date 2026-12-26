@@ -36,11 +36,16 @@ final class NewNoteViewSourceContractTests: XCTestCase {
     func testNewSeedIsCanonicalAndExistingSeedIsCreatedOnlyAfterHydration() throws {
         let source = try Self.newNoteSource()
         let newSeed = try XCTUnwrap(
-            Self.functionBody(in: source, signature: "static func newNote()")
+            Self.functionBody(in: source, signature: #"static func newNote(text: String = "")"#)
         )
 
         XCTAssertTrue(newSeed.contains("contentJSON: nil"))
-        XCTAssertTrue(newSeed.contains("fallbackMarkdown: \"\""))
+        XCTAssertTrue(newSeed.contains("fallbackMarkdown: text"))
+        XCTAssertTrue(newSeed.contains("profile: text.isEmpty ? .standard : .initialText"))
+        XCTAssertTrue(newSeed.contains("initialIsPublic: false"))
+        XCTAssertTrue(source.contains(#"initialText: String = """#))
+        XCTAssertTrue(source.contains(#"content: isNew ? initialText : """#))
+        XCTAssertTrue(source.contains("isNew ? .newNote(text: initialText) : nil"))
         XCTAssertTrue(newSeed.contains("revision: 0"))
         XCTAssertTrue(newSeed.contains("isNew: true"))
         XCTAssertTrue(newSeed.contains("initialFocus: true"))
