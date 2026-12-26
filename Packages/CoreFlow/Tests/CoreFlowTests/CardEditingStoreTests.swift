@@ -345,6 +345,33 @@ final class CardEditingStoreTests: XCTestCase {
         XCTAssertTrue(service.updateRequests.isEmpty)
     }
 
+    func testVoicePrefillSurvivesWebKitBootstrapWithoutAnotherVersion() async throws {
+        XCTAssertNil(NoteSyncPayload.initialTextJSON(""))
+        let text = "# 上海 **Chora** [Friday](https://example.org)"
+        let seed = try XCTUnwrap(NoteSyncPayload.initialTextJSON(text))
+        let service = MockCardEditingService()
+        let original = CardEditingDraft(title: nil, content: text, contentJSON: seed, tags: [], isPublic: false)
+        let store = CardEditingStore(cardID: "ast_1", draft: original, backgroundMediaRef: nil, links: [], service: service, preservesLocalDrafts: true)
+        // The literal initial paragraph and a real keystroke follow the same
+        // bridge route. Only the keystroke may dirty the persisted draft.
+        let runtime = #"[{"id":"offline-text","type":"paragraph","props":{"backgroundColor":"default","textColor":"default","textAlignment":"left"},"content":[{"type":"text","text":"\#(text)","styles":{}}],"children":[]}]"#
+        XCTAssertTrue(store.applyBodyRevision(content: text + "\n", contentJSON: runtime, revision: 0))
+        XCTAssertFalse(store.isDirty)
+        let loaded = await store.ensurePersisted()
+        XCTAssertEqual(loaded, "ast_1")
+        XCTAssertTrue(service.updateRequests.isEmpty)
+        let edited = text + " More"
+        let changed = runtime.replacingOccurrences(of: text, with: edited)
+        service.updateResults = [.success(snapshot(title: nil, content: edited, contentJSON: changed, tags: []))]
+        XCTAssertTrue(store.applyBodyRevision(content: edited, contentJSON: changed, revision: 1))
+        XCTAssertTrue(store.isDirty)
+        let saved = await store.ensurePersisted()
+        XCTAssertEqual(saved, "ast_1")
+        XCTAssertEqual(service.updateRequests.count, 1)
+        XCTAssertEqual(store.lastCommittedDraft?.content, edited)
+        XCTAssertFalse(store.isDirty)
+    }
+
     func testChangedBootstrapRevisionDoesNotRebaseCommittedRevision() {
         let service = MockCardEditingService()
         let store = CardEditingStore(

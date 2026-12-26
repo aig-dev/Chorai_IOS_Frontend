@@ -39,7 +39,14 @@ if [[ "$part" == notes || "$part" == draft || "$part" == resolve ]]; then
   exit 0
 fi
 export TEST_RUNNER_CHORAI_API_BASE_URL="$origin"
+scheme=ArcNoteTests
 case "$part" in
+  restart)
+    export TEST_RUNNER_CHORAI_UI_TEST_RESTART_FIXTURE="$dir/session.json"
+    scheme=ArcNoteUITests
+    suite=ArcNoteUITests/testVoiceCreateResumesAfterAppTerminationWithServerReceiptHeld
+    expected=1
+    ;;
   apps)
     export TEST_RUNNER_CHORAI_UI_TEST_APPS_FIXTURE="$dir/apps.json"
     suite=IsolatedConnectedAppsTests
@@ -82,11 +89,11 @@ case "$part" in
 esac
 bundle="$dir/${bundleID:-$part}.xcresult"
 result=0
-xcodebuild -quiet test -project ArcNote.xcodeproj -scheme ArcNoteTests \
+xcodebuild -quiet test -project ArcNote.xcodeproj -scheme "$scheme" \
   -parallel-testing-enabled NO -destination "platform=iOS Simulator,id=$IOS_DEVICE" \
   -derivedDataPath "$build/app" -clonedSourcePackagesDirPath "$build/packages" \
   -disableAutomaticPackageResolution -skipPackageUpdates -jobs 4 \
-  -only-testing:ArcNoteTests/"$suite" \
+  -only-testing:"$scheme/$suite" \
   -resultBundlePath "$bundle" >"$dir/$part.log" 2>&1 || result=$?
 if [[ ! -d "$bundle" ]]; then
   echo "Native $part host did not start" >&2
@@ -99,7 +106,7 @@ data = json.load(sys.stdin)
 print("Native", sys.argv[1], "tests", data["result"], data["passedTests"], "passed,", data["skippedTests"], "skipped")
 for failure in data.get("testFailures", []):
     text = failure["failureText"]
-    tags = ("handoff downloaded", "handoff ready", "handoff preview", "handoff map view", "handoff map presentation", "handoff stable initial revision", "handoff clean presentation", "handoff rename", "handoff map insertion", "handoff canvas control", "handoff canvas photo 16", "handoff canvas photo 22", "handoff canvas photo 24", "handoff canvas return", "handoff canvas presentation", "handoff retained photo", "handoff canvas changed", "handoff wide table", "handoff cell selection", "handoff inserted row", "handoff row input", "handoff remove", "handoff undo", "handoff inserted", "handoff synchronized", "chat login", "chat detail", "chat history", "chat send", "chat answer", "chat source", "chat save", "chat open", "decodingError", "unauthorized", "forbidden", "XCTAssert", "XCTUnwrap", "lacks private beta access", "serverError", "api(statusCode")
+    tags = ("restart local identity", "restart no receipt", "restart capture missed", "restart no replay", "restart duplicate or missing", "restart confirmation", "Session phase did not become", "handoff downloaded", "handoff ready", "handoff preview", "handoff map view", "handoff map presentation", "handoff stable initial revision", "handoff clean presentation", "handoff rename", "handoff map insertion", "handoff canvas control", "handoff canvas photo 16", "handoff canvas photo 22", "handoff canvas photo 24", "handoff canvas return", "handoff canvas presentation", "handoff retained photo", "handoff canvas changed", "handoff wide table", "handoff cell selection", "handoff inserted row", "handoff row input", "handoff remove", "handoff undo", "handoff inserted", "handoff synchronized", "chat login", "chat detail", "chat history", "chat send", "chat answer", "chat source", "chat save", "chat open", "decodingError", "unauthorized", "forbidden", "XCTAssert", "XCTUnwrap", "lacks private beta access", "serverError", "api(statusCode")
     print(failure["testName"], next((tag for tag in tags if tag in text), "check isolated fixture"))
 if data["result"] != "Passed" or data["passedTests"] != int(sys.argv[2]) or data["skippedTests"]:
     sys.exit(1)' "$part" "$expected"

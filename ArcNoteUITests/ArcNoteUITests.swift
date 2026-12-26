@@ -81,6 +81,71 @@ final class ArcNoteUITests: XCTestCase {
         tap("note.voice")
     }
 
+    func testVoiceCreateResumesAfterAppTerminationWithServerReceiptHeld() throws {
+        guard #available(iOS 26.0, *), let file = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_RESTART_FIXTURE"] else {
+            throw XCTSkip("Requires an isolated local session and a dedicated iOS 26 simulator")
+        }
+        struct Fixture: Decodable {
+            let api_base_url: String
+            let login: Login
+            struct Login: Decodable { let data: Payload }
+            struct Payload: Decodable { let token: String; let user: Actor }
+            struct Actor: Decodable { let id: String }
+        }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: file)))
+        let upstream = try XCTUnwrap(URL(string: fixture.api_base_url))
+        guard let port = upstream.port, fixture.api_base_url == "http://127.0.0.1:\(port)" else {
+            return XCTFail("Expected a loopback API")
+        }
+        let actor = fixture.login.data.user.id
+        let token = fixture.login.data.token
+        let marker = "Relaunch idea"
+        let proxy = try OrdinaryGoProxy(upstreamOrigin: fixture.api_base_url)
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { app.terminate(); proxy.stop(); try? FileManager.default.removeItem(at: temp) }
+        let journal = try OrdinaryFixtureJournal(directory: temp, actor: actor, origin: fixture.api_base_url)
+        proxy.captureCreation(journal, token: token, expectedContent: marker)
+        proxy.holdCapturedCreateReceipt()
+        app.launchArguments = ["--ui-test-voice-restart"]
+        let session = SmokeSession(token: token, actorId: actor, email: "restart@example.invalid", username: "Restart")
+        try launchOrdinary(session, through: proxy)
+        waitForSessionPhase("verified", timeout: 30)
+        openOrdinaryLibrary()
+        tap("note.voice")
+        tap("voice.stop")
+        waitFor("cardEditorContent")
+        let localID = app.descendants(matching: .any)["note.created-card-id"]
+        XCTAssertTrue(localID.waitForExistence(timeout: 20), "restart local identity")
+        let local = localID.label
+        let held = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in proxy.hasHeldResponse }, object: nil)
+        if XCTWaiter.wait(for: [held], timeout: 20) != .completed {
+            if proxy.mutations.contains(where: { $0.path == "/api/cards" && $0.receipt != nil }) {
+                XCTFail("restart capture missed")
+            } else { XCTFail("restart no receipt") }
+            return
+        }
+        XCTAssertNotNil(try journal.snapshot().asset)
+        app.terminate()
+        XCTAssertEqual(app.state, .notRunning)
+        proxy.release()
+        app.launch()
+        waitForSessionPhase("verified", timeout: 30)
+        openOrdinaryLibrary()
+        let replayed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            proxy.mutations.filter { $0.method == "POST" && $0.path == "/api/cards" && $0.receipt != nil }.count >= 2
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [replayed], timeout: 30), .completed, "restart no replay")
+        let originalRow = waitFor("card.home." + local, timeout: 20)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", marker)).count, 1, "restart duplicate or missing")
+        originalRow.tap()
+        waitFor("cardEditorContent")
+        XCTAssertTrue(app.staticTexts["Synced"].waitForExistence(timeout: 15), "restart confirmation")
+        let attempts = proxy.mutations.filter { $0.path == "/api/cards" && $0.method == "POST" }
+        XCTAssertEqual(attempts.count, 2)
+        XCTAssertTrue(OrdinaryGoProxy.sameFrozenRequest(attempts))
+        XCTAssertTrue(attempts.allSatisfy { $0.initialIsPublic == false && $0.status == 201 && $0.key == $0.receipt })
+    }
+
     func testVoiceNoteDeliversOneEditableOfflineDraft() throws {
         try launchVoice("normal")
         tap("voice.stop")

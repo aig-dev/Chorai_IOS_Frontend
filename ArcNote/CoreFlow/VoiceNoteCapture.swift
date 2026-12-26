@@ -165,7 +165,15 @@ final class AppleVoiceNoteSource: VoiceNoteSource {
 @available(iOS 26.0, *)
 struct VoiceNoteButton: View {
     let create: (String) -> Void
-    var makeSource: @MainActor () -> any VoiceNoteSource = { AppleVoiceNoteSource() }
+    var makeSource: @MainActor () -> any VoiceNoteSource = {
+        #if DEBUG && targetEnvironment(simulator)
+        let process = ProcessInfo.processInfo
+        if process.environment["CHORAI_UI_TEST"] == "1", process.arguments.contains("--ui-test-voice-restart") {
+            return FixtureVoiceSource("voice-restart")
+        }
+        #endif
+        return AppleVoiceNoteSource()
+    }
     var permission: @MainActor () -> (@MainActor () -> Bool) = {
         let auth = AuthManager.shared
         let scope = auth.currentNoteScope
@@ -345,7 +353,7 @@ final class FixtureVoiceSource: VoiceNoteSource {
         receive = finalText
     }
     func finish() async throws {
-        if scenario != "voice-silence" { receive?("Friday proposal") }
+        if scenario != "voice-silence" { receive?(scenario == "voice-restart" ? "Relaunch idea" : "Friday proposal") }
         if scenario == "voice-interrupted" { throw CancellationError() }
     }
     func cancel() { receive = nil }

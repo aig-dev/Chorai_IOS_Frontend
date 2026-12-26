@@ -271,6 +271,23 @@ public enum NoteSyncPayload {
         return result
     }
 
+    /// A first save can beat WebKit initialization. Start from the same
+    /// literal block as the initialText bridge so reopening never reparses
+    /// spoken punctuation as markup or replaces the paragraph's identity.
+    public static func initialTextJSON(_ text: String) -> String? {
+        guard !text.isEmpty else { return nil }
+        let block = textParagraph(text, props: [
+            "backgroundColor": "default", "textColor": "default", "textAlignment": "left"
+        ])
+        guard let data = try? JSONSerialization.data(withJSONObject: [block], options: [.sortedKeys, .withoutEscapingSlashes]) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func textParagraph(_ text: String, props: [String: String] = [:]) -> [String: Any] {
+        ["id": "offline-text", "type": "paragraph", "props": props, "children": [],
+         "content": [["type": "text", "text": text, "styles": [:]]]]
+    }
+
     static func documentObject(_ body: OfflineNoteBody) throws -> [String: Any] {
         if let raw = body.contentJSON, !raw.isEmpty {
             guard let bytes = raw.data(using: .utf8), let value = try? JSONSerialization.jsonObject(with: bytes) else { throw NoteSyncFailure.unsupportedDocument }
@@ -280,10 +297,7 @@ public enum NoteSyncPayload {
             }
             throw NoteSyncFailure.unsupportedDocument
         }
-        return ["schema_version": 1, "editor_kind": "blocknote", "tags": body.tags, "blocks": [[
-            "id": "offline-text", "type": "paragraph", "props": [:], "children": [],
-            "content": [["type": "text", "text": body.content, "styles": [:]]]
-        ]]]
+        return ["schema_version": 1, "editor_kind": "blocknote", "tags": body.tags, "blocks": [textParagraph(body.content)]]
     }
 
     static func transformImages(_ document: [String: Any], _ change: ([String: Any]) throws -> [String: Any]) throws -> [String: Any] {

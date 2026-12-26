@@ -78,6 +78,7 @@ struct NewNoteView: View {
                 draft: CardEditingDraft(
                     title: nil,
                     content: isNew ? initialText : "",
+                    contentJSON: isNew ? NoteSyncPayload.initialTextJSON(initialText) : nil,
                     tags: [],
                     isPublic: false
                 ),

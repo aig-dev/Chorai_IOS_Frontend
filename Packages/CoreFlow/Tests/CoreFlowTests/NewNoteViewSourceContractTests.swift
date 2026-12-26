@@ -45,6 +45,7 @@ final class NewNoteViewSourceContractTests: XCTestCase {
         XCTAssertTrue(newSeed.contains("initialIsPublic: false"))
         XCTAssertTrue(source.contains(#"initialText: String = """#))
         XCTAssertTrue(source.contains(#"content: isNew ? initialText : """#))
+        XCTAssertTrue(source.contains("contentJSON: isNew ? NoteSyncPayload.initialTextJSON(initialText) : nil"))
         XCTAssertTrue(source.contains("isNew ? .newNote(text: initialText) : nil"))
         XCTAssertTrue(newSeed.contains("revision: 0"))
         XCTAssertTrue(newSeed.contains("isNew: true"))
