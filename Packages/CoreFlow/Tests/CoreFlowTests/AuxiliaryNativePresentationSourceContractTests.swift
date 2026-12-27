@@ -39,8 +39,14 @@ final class AuxiliaryNativePresentationSourceContractTests: XCTestCase {
             XCTAssertTrue(inbox.contains("NotificationFilter.\(filter)"))
         }
         XCTAssertTrue(inbox.contains("store.markAllRead()"))
-        XCTAssertTrue(inbox.contains("!store.mutatingIDs.contains(notification.id)"))
-        XCTAssertTrue(inbox.contains("store.markRead(notificationID: notification.id)"))
+        XCTAssertTrue(inbox.contains("store.canInteract && pendingNotificationID == nil"))
+        let openStart = try XCTUnwrap(inbox.range(of: "private func open("))
+        let completion = try XCTUnwrap(inbox[openStart.upperBound...].range(of: "private func completePendingNavigation("))
+        let open = inbox[openStart.upperBound..<completion.lowerBound]
+        let gate = try XCTUnwrap(open.range(of: "guard canInteract,"))
+        let mark = try XCTUnwrap(open.range(of: "store.markRead(notificationID: notification.id)"))
+        XCTAssertLessThan(gate.lowerBound, mark.lowerBound)
+        XCTAssertEqual(inbox.components(separatedBy: "store.markRead(").count - 1, 1)
         XCTAssertTrue(inbox.contains("guard store.actionFailure == nil,"))
         XCTAssertTrue(inbox.contains("completePendingNavigation()"))
         XCTAssertTrue(inbox.contains("store.loadMore()"))
