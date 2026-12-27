@@ -2677,7 +2677,9 @@ final class CardEditingStoreTests: XCTestCase {
 
 }
 
-private final class MockCardEditingService: CoreCardEditingServing, @unchecked Sendable {
+// Tests inspect requests while a response is suspended. Isolate the scripted queue with those reads.
+@MainActor
+private final class MockCardEditingService: CoreCardEditingServing {
     enum Event: Equatable {
         case create(CardEditingDraft)
         case update(cardID: String, draft: CardEditingDraft)
