@@ -20,8 +20,6 @@ public final class NotificationInboxStore: ObservableObject {
     private var scopeID = UUID()
     private var pageRequestID = UUID()
     private var operationTask: Task<Void, Never>?
-    private var mutationTasks: [String: Task<Void, Never>] = [:]
-    private var mutationTokens: [String: UUID] = [:]
 
     public init(service: any CoreNotificationServing) {
         self.service = service
@@ -58,8 +56,18 @@ public final class NotificationInboxStore: ObservableObject {
         load(actorID: actorID)
     }
 
+    // A row and its server count belong to the same snapshot. Keep one
+    // operation in flight so a rollback can't undo another confirmed read.
+    public var canInteract: Bool {
+        guard actorID != nil, !isMarkingAll, mutatingIDs.isEmpty else { return false }
+        switch phase {
+        case .ready, .failed(operation: .loadMore, error: _): return true
+        default: return false
+        }
+    }
+
     public func loadMore() {
-        guard !isPageBusy, !isMarkingAll, mutatingIDs.isEmpty, hasMore, actorID != nil else { return }
+        guard canInteract, hasMore else { return }
         phase = .loadingMore
         fetchPage(
             loadedPageCount + 1,
@@ -84,9 +92,7 @@ public final class NotificationInboxStore: ObservableObject {
     }
 
     public func markRead(notificationID: String) {
-        guard actorID != nil,
-              !isMarkingAll,
-              !mutatingIDs.contains(notificationID),
+        guard canInteract,
               let index = items.firstIndex(where: { $0.id == notificationID }),
               !items[index].isRead else {
             return
@@ -95,46 +101,36 @@ public final class NotificationInboxStore: ObservableObject {
         let snapshot = items[index]
         let unreadSnapshot = unreadCount
         let currentScope = scopeID
-        let token = UUID()
         items[index].isRead = true
         unreadCount = max(0, unreadCount - 1)
         mutatingIDs.insert(notificationID)
-        mutationTokens[notificationID] = token
         actionFailure = nil
 
-        let task = Task { [weak self] in
-            guard let self else { return }
+        operationTask = Task { [weak self] in
+            guard let self, !Task.isCancelled, scopeID == currentScope else { return }
+            defer {
+                if scopeID == currentScope { mutatingIDs.remove(notificationID) }
+            }
             do {
                 try await service.markRead(notificationID: notificationID)
-                guard scopeID == currentScope,
-                      mutationTokens[notificationID] == token else {
-                    return
-                }
-                finishMutation(notificationID: notificationID)
             } catch {
-                guard scopeID == currentScope,
-                      mutationTokens[notificationID] == token else {
-                    return
-                }
+                guard scopeID == currentScope, !Task.isCancelled else { return }
                 if let currentIndex = items.firstIndex(where: {
                     $0.id == notificationID
                 }) {
                     items[currentIndex] = snapshot
                 }
                 unreadCount = unreadSnapshot
-                finishMutation(notificationID: notificationID)
                 actionFailure = NotificationActionFailure(
                     operation: .markRead(id: notificationID),
                     error: Self.map(error)
                 )
             }
         }
-        mutationTasks[notificationID] = task
     }
 
     public func markAllRead() {
-        guard actorID != nil, !isMarkingAll, !isPageBusy,
-              mutatingIDs.isEmpty, unreadCount > 0 else { return }
+        guard canInteract, unreadCount > 0 else { return }
         let pageCount = max(1, loadedPageCount)
         let currentScope = scopeID
         isMarkingAll = true
@@ -173,7 +169,8 @@ public final class NotificationInboxStore: ObservableObject {
             case .markRead(let id):
                 markRead(notificationID: id)
             case .markAllRead:
-                markAllRead()
+                // The original write may have committed before its response was lost.
+                reload()
             case .load, .loadMore:
                 break
             }
@@ -190,15 +187,6 @@ public final class NotificationInboxStore: ObservableObject {
         }
     }
 
-    private var isPageBusy: Bool {
-        switch phase {
-        case .loading, .loadingMore:
-            return true
-        default:
-            return false
-        }
-    }
-
     private func fetchPage(
         _ requestedPage: Int,
         replacing: Bool,
@@ -209,7 +197,7 @@ public final class NotificationInboxStore: ObservableObject {
         let currentScope = scopeID
         pageRequestID = requestID
         operationTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled, scopeID == currentScope else { return }
             do {
                 let page = try await service.notifications(
                     page: requestedPage,
@@ -226,6 +214,7 @@ public final class NotificationInboxStore: ObservableObject {
                         code: "unexpected_page"
                     )
                 }
+                let previousCount = items.count
                 items = replacing
                     ? Self.deduplicated(page.items)
                     : Self.deduplicated(items + page.items)
@@ -234,9 +223,7 @@ public final class NotificationInboxStore: ObservableObject {
                 loadedPageCount = replacing
                     ? requestedPage
                     : max(loadedPageCount, requestedPage)
-                let pageAdvanced = page.page == requestedPage &&
-                    !page.items.isEmpty
-                hasMore = items.count < total && pageAdvanced
+                hasMore = items.count < total && items.count > previousCount
                 phase = items.isEmpty ? .empty : .ready
             } catch {
                 guard !Task.isCancelled,
@@ -272,12 +259,14 @@ public final class NotificationInboxStore: ObservableObject {
                     code: "unexpected_reconcile_page"
                 )
             }
+            let previousCount = canonicalItems.count
             canonicalItems = Self.deduplicated(
                 canonicalItems + page.items
             )
             canonicalTotal = max(0, page.total)
             canonicalUnread = max(0, page.unreadCount)
-            lastPageHadItems = !page.items.isEmpty
+            lastPageHadItems = canonicalItems.count > previousCount
+            if !lastPageHadItems { break }
         }
         guard scopeID == scope else { return }
         items = canonicalItems
@@ -292,18 +281,9 @@ public final class NotificationInboxStore: ObservableObject {
         pageRequestID = UUID()
         operationTask?.cancel()
         operationTask = nil
-        for task in mutationTasks.values { task.cancel() }
-        mutationTasks = [:]
-        mutationTokens = [:]
         mutatingIDs = []
         isMarkingAll = false
         actionFailure = nil
-    }
-
-    private func finishMutation(notificationID: String) {
-        mutationTokens[notificationID] = nil
-        mutationTasks[notificationID] = nil
-        mutatingIDs.remove(notificationID)
     }
 
     private static func normalized(_ value: String) -> String? {

@@ -5,7 +5,6 @@ import Foundation
 struct NotificationListItemResponse: Codable {
     let notificationID: String
     let sourceType: String
-    let payloadRef: String
     let isRead: Bool
     let createdAt: String
     let displayText: String?
@@ -15,7 +14,6 @@ struct NotificationListItemResponse: Codable {
     enum CodingKeys: String, CodingKey {
         case notificationID = "notification_id"
         case sourceType = "source_type"
-        case payloadRef = "payload_ref"
         case isRead = "is_read"
         case createdAt = "created_at"
         case displayText = "display_text"
@@ -90,6 +88,9 @@ struct NetworkNotificationService: CoreNotificationServing, Sendable {
     }
 
     func markRead(notificationID: String) async throws {
+        guard Self.validID(notificationID) else {
+            throw NotificationInboxError.contract(code: "invalid_notification_id")
+        }
         let response = try await firstValue(
             network.markNotificationRead(
                 notificationId: notificationID,
@@ -105,14 +106,13 @@ struct NetworkNotificationService: CoreNotificationServing, Sendable {
 
     static func map(response: NotificationInboxResponse) throws -> NotificationPage {
         let items = try response.data.map { item in
+            guard validID(item.notificationID) else {
+                throw NotificationInboxError.contract(code: "invalid_notification_id")
+            }
             let kind = mapKind(item.sourceType)
-            let displayText = firstNonblank(
-                item.displayText,
-                item.payloadRef,
-                "New notification"
-            )
+            let displayText = normalized(item.displayText) ?? "New notification"
             let sourceActor = mapSourceActor(item.sourceActor)
-            let target = mapTarget(item.target, kind: kind)
+            let target = mapTarget(item.target, kind: kind, actorID: item.sourceActor?.actorID)
             guard let createdAt = parseDate(item.createdAt) else {
                 throw NotificationInboxError.contract(
                     code: "invalid_created_at"
@@ -186,28 +186,19 @@ struct NetworkNotificationService: CoreNotificationServing, Sendable {
 
     private static func mapTarget(
         _ response: NotificationTargetResponse?,
-        kind: CommunityNotificationKind
+        kind: CommunityNotificationKind,
+        actorID: String?
     ) -> CommunityNotificationTarget {
-        guard kind.category == .activity,
-              let response,
-              let id = normalized(response.id) else {
-            return .legacy
-        }
-        switch response.type.trimmingCharacters(in: .whitespacesAndNewlines)
-            .uppercased() {
-        case "ACTOR": return .actor(id)
-        case "ASSET": return .asset(id)
+        guard let response, validID(response.id) else { return .legacy }
+        switch (kind, response.type) {
+        case (.follow, "ACTOR") where actorID == response.id: return .actor(response.id)
+        case (.like, "ASSET"), (.comment, "ASSET"): return .asset(response.id)
         default: return .legacy
         }
     }
 
-    private static func firstNonblank(
-        _ values: String?...
-    ) -> String {
-        for value in values {
-            if let normalized = normalized(value) { return normalized }
-        }
-        return "New notification"
+    private static func validID(_ id: String) -> Bool {
+        id.wholeMatch(of: /[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/) != nil
     }
 
     private static func normalized(_ value: String?) -> String? {

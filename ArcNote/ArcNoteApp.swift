@@ -1927,6 +1927,7 @@ private actor NotificationInboxFixtureService: CoreNotificationServing {
         case loaded
         case empty
         case markReadFailure = "mark-read-failure"
+        case olderUnread = "older-unread"
     }
 
     private let mode: Mode
@@ -1956,11 +1957,19 @@ private actor NotificationInboxFixtureService: CoreNotificationServing {
             item.isRead = readIDs.contains(item.id)
             return item
         }
+        let offset = mode == .olderUnread ? perPage : 0
+        let firstPage = (0..<offset).map { index in
+            CommunityNotification(
+                id: "seen_\(index)", kind: .system, displayText: "Seen \(index)",
+                sourceActor: nil, target: .legacy, isRead: true,
+                createdAt: Date().addingTimeInterval(-Double(index))
+            )
+        }
         return NotificationPage(
-            items: page == 1 ? items : [],
+            items: Array((firstPage + items).dropFirst((page - 1) * perPage).prefix(perPage)),
             page: page,
             perPage: perPage,
-            total: items.count,
+            total: offset + items.count,
             unreadCount: items.filter { !$0.isRead }.count
         )
     }

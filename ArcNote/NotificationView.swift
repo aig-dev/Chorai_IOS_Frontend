@@ -99,16 +99,13 @@ struct NotificationView: View {
         .onChange(of: scenePhase) { phase in
             if phase == .active { refreshInbox() }
         }
-        .onChange(of: store.mutatingIDs) { mutatingIDs in
-            guard let pendingNotificationID,
-                  !mutatingIDs.contains(pendingNotificationID) else {
-                return
-            }
-            Task { @MainActor in
-                await Task.yield()
-                completePendingNavigation()
-            }
+        .onChange(of: store.mutatingIDs.isEmpty ? pendingNotificationID : nil) { completedID in
+            if completedID != nil { completePendingNavigation() }
         }
+    }
+
+    private var canInteract: Bool {
+        store.canInteract && pendingNotificationID == nil
     }
 
     private func refreshInbox() {
@@ -158,7 +155,7 @@ struct NotificationView: View {
                     .frame(minWidth: 72, minHeight: 44)
             }
             .buttonStyle(.borderless)
-            .disabled(store.unreadCount == 0 || store.isMarkingAll)
+            .disabled(store.unreadCount == 0 || !canInteract)
             .opacity(store.unreadCount == 0 ? 0.45 : 1)
             .accessibilityIdentifier("notification.read-all")
         }
@@ -172,7 +169,7 @@ struct NotificationView: View {
         case .idle, .loading:
             loadingView
         case .failed(let operation, let error):
-            if operation == .load {
+            if operation == .load || store.filteredItems(selectedFilter).isEmpty {
                 loadErrorView(error)
             } else {
                 notificationList
@@ -181,7 +178,11 @@ struct NotificationView: View {
             emptyView
         case .ready, .loadingMore:
             if store.filteredItems(selectedFilter).isEmpty {
-                emptyView
+                if selectedFilter == .unread && store.hasMore && store.unreadCount > 0 {
+                    loadingView.task(id: store.items.count) { store.loadMore() }
+                } else {
+                    emptyView
+                }
             } else {
                 notificationList
             }
@@ -241,22 +242,24 @@ struct NotificationView: View {
                             NotificationItemView(notification: notification)
                         }
                         .buttonStyle(.plain)
+                        .disabled(!canInteract)
                         .accessibilityIdentifier("notification.row.\(notification.id)")
                         .accessibilityValue(notification.isRead ? "Read" : "Unread")
                         .listRowBackground(ChoraiTheme.surface)
-                        .onAppear {
-                            if notification.id == store.filteredItems(selectedFilter).last?.id {
-                                store.loadMore()
-                            }
-                        }
                     }
                 }
             }
-            if store.phase == .loadingMore {
+            if case .failed(operation: .loadMore, error: _) = store.phase {
+                Button("Retry") { store.loadMore() }
+                    .disabled(!canInteract)
+                    .listRowBackground(ChoraiTheme.surface)
+            } else if store.hasMore && (store.phase == .loadingMore || canInteract) &&
+                        (selectedFilter != .unread || store.filteredItems(.unread).count < store.unreadCount) {
                 ProgressView()
                     .tint(ChoraiTheme.ink)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .listRowBackground(ChoraiTheme.surface)
+                    .task(id: store.items.count) { store.loadMore() }
             }
         }
         .listStyle(.insetGrouped)
@@ -299,7 +302,8 @@ struct NotificationView: View {
     }
 
     private func open(_ notification: CommunityNotification) {
-        guard !store.mutatingIDs.contains(notification.id) else { return }
+        guard canInteract,
+              let notification = store.items.first(where: { $0.id == notification.id }) else { return }
         if !notification.isRead {
             pendingNotificationID = notification.id
             store.markRead(notificationID: notification.id)
@@ -321,7 +325,6 @@ struct NotificationView: View {
     }
 
     private func route(_ notification: CommunityNotification) {
-        store.markRead(notificationID: notification.id)
         switch notification.target {
         case .actor(let actorID):
             selectedActorID = actorID

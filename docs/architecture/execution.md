@@ -38,6 +38,14 @@ Set `CHORAI_IOS_RESTART=1` for a dedicated iOS 26 simulator. This adds a UI test
 
 The Go fixture issues a private invitation and a local email verification code. It does not deliver mail. The signup test uses the native account and notification clients with synthetic device bytes. The phone account exercises deletion, refused login, explicit recovery and logout. Neither test sends an alert. Only temporary files contain the synthetic account inputs. The Swift synchronization tests use a run-specific temporary directory for stores and receipts.
 
+## Inbox actions
+
+[The inbox](../../ArcNote/NotificationView.swift) refreshes from the current account on return. [The store](../../Packages/CoreFlow/Sources/CoreFlow/NotificationInboxStore.swift) allows one read or page request at a time and restores the exact unread count on a failed row action. A successful read may open its destination once. **Unread** follows older pages when the server still counts unread rows. A repeated page without new IDs stops pagination.
+
+**Read All** writes one server snapshot and then refreshes the loaded pages. A lost reply may mean the write succeeded. A generic retry only reads the inbox. Only a new tap on **Read All** may include newer arrivals.
+
+[The adapter](../../ArcNote/CoreFlow/NetworkNotificationService.swift) ignores internal payload references. Follow targets must match the source actor. Likes and comments may open a structured asset ID. Other targets stay in the notification detail.
+
 ## Optional device notifications
 
 Settings shows one Push notifications switch. [DeviceAlerts](../../Packages/CoreFlow/Sources/CoreFlow/DeviceAlerts.swift) asks for system permission only after opt-in, then requests a fresh token from iOS. It keeps the environment and account preference and the server registration ID. Tokens are never written to defaults or shown in the UI. Token updates run serially with the verified session. A permission change or explicit opt-out stops local registration. If disconnecting fails, a new verified activation retries the saved receipt. Signing out clears the preference and attempts to unregister with the previous session. Go also rejects delivery to a revoked, expired or replaced session.

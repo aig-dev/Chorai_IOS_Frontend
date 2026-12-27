@@ -59,6 +59,28 @@ final class NotificationInboxStoreTests: XCTestCase {
         XCTAssertEqual(requests.map(\.page), [1, 2])
     }
 
+    func testPaginationDoesNotRaceAReadOrLoopOverAnUnchangedPage() async {
+        let first = CommunityNotification.fixture("a")
+        let service = NotificationServiceStub(
+            pages: [
+                .success(.init(items: [first], page: 1, perPage: 20, total: 2, unreadCount: 2)),
+                .success(.init(items: [first], page: 2, perPage: 20, total: 2, unreadCount: 2))
+            ],
+            marks: [.init(expectedID: "a", result: .success(()))]
+        )
+        let store = NotificationInboxStore(service: service)
+        store.load(actorID: "act_owner")
+        await waitUntil { store.phase == .ready }
+        store.loadMore()
+        store.markRead(notificationID: "a")
+        XCTAssertTrue(store.mutatingIDs.isEmpty)
+        await waitUntil { store.phase == .ready }
+        XCTAssertEqual(store.items, [first])
+        XCTAssertFalse(store.hasMore)
+        let writes = await service.markRequests()
+        XCTAssertTrue(writes.isEmpty)
+    }
+
     func testReloadAndActorChangeRejectStaleResponses() async {
         let service = NotificationServiceStub(pageScripts: [
             .init(
@@ -142,6 +164,51 @@ final class NotificationInboxStoreTests: XCTestCase {
         XCTAssertNil(store.actionFailure)
     }
 
+    func testChangingAccountBeforeDispatchCancelsTheOldRead() async {
+        let service = NotificationServiceStub(
+            pages: [
+                .success(.init(items: [.fixture("old")], page: 1, perPage: 20, total: 1, unreadCount: 1)),
+                .success(.init(items: [.fixture("new")], page: 1, perPage: 20, total: 1, unreadCount: 1))
+            ],
+            marks: [.init(expectedID: "old", result: .success(()))]
+        )
+        let store = NotificationInboxStore(service: service)
+        store.load(actorID: "act_first")
+        await waitUntil { store.phase == .ready }
+        store.markRead(notificationID: "old")
+        store.load(actorID: "act_second")
+        await waitUntil { store.phase == .ready }
+        let writes = await service.markRequests()
+        XCTAssertTrue(writes.isEmpty)
+        XCTAssertEqual(store.filteredItems(.unread).map(\.id), ["new"])
+    }
+
+    func testAnotherRowWaitsUntilAnUnconfirmedReadHasRolledBack() async {
+        let service = NotificationServiceStub(
+            pages: [.success(.init(
+                items: [.fixture("a"), .fixture("b")], page: 1, perPage: 20, total: 2, unreadCount: 2
+            ))],
+            marks: [
+                .init(expectedID: "a", delay: 30_000_000, result: .failure(.transport(code: "offline"))),
+                .init(expectedID: "b", result: .success(()))
+            ]
+        )
+        let store = NotificationInboxStore(service: service)
+        store.load(actorID: "act_owner")
+        await waitUntil { store.phase == .ready }
+        store.markRead(notificationID: "a")
+        store.markRead(notificationID: "b")
+        XCTAssertEqual(store.mutatingIDs, ["a"])
+        await waitUntil { store.mutatingIDs.isEmpty }
+        store.markRead(notificationID: "b")
+        await waitUntil { store.mutatingIDs.isEmpty }
+        XCTAssertEqual(store.unreadCount, 1)
+        XCTAssertEqual(store.filteredItems(.unread).map(\.id), ["a"])
+        XCTAssertNil(store.actionFailure)
+        let requests = await service.markRequests()
+        XCTAssertEqual(requests, ["a", "b"])
+    }
+
     func testMarkReadFailureRestoresExactUnreadState() async {
         let initial = CommunityNotification.fixture("ntf_a")
         let service = NotificationServiceStub(
@@ -196,6 +263,31 @@ final class NotificationInboxStoreTests: XCTestCase {
         XCTAssertEqual(requests, ["all"])
         let pages = await service.pageRequests()
         XCTAssertEqual(pages.map(\.page), [1,1])
+    }
+
+    func testRetryAfterLostReadAllReceiptOnlyRefreshesEvenWhenANewRowArrives() async {
+        let first = CommunityNotification.fixture("first")
+        let later = CommunityNotification.fixture("later")
+        let after = NotificationPage(items: [later, .fixture("first", isRead: true)], page: 1,
+                                     perPage: 20, total: 2, unreadCount: 1)
+        let service = NotificationServiceStub(
+            pages: [.success(.init(items: [first], page: 1, perPage: 20, total: 1, unreadCount: 1)),
+                    .success(after), .success(after)],
+            marks: [.init(expectedID: "all", result: .failure(.transport(code: "lost"))),
+                    .init(expectedID: "all", result: .success(()))]
+        )
+        let store = NotificationInboxStore(service: service)
+        store.load(actorID: "act_owner")
+        await waitUntil { store.phase == .ready }
+        store.markAllRead()
+        await waitUntil { !store.isMarkingAll && store.actionFailure != nil }
+        store.retryLastFailure()
+        await waitUntil { store.phase == .ready && !store.isMarkingAll }
+        let writes = await service.markRequests()
+        XCTAssertEqual(writes, ["all"])
+        XCTAssertEqual(store.filteredItems(.unread), [later])
+        XCTAssertEqual(store.unreadCount, 1)
+        XCTAssertNil(store.actionFailure)
     }
 
     func testReadAllLostReceiptRestoresThenReloadsCanonicalPages() async {

@@ -5,6 +5,49 @@ import CoreFlow
 @testable import ArcNote
 
 @MainActor
+final class NotificationMappingTests: XCTestCase {
+    private func notification(
+        id: String = "ntf_1", source: String, type: String, target: String
+    ) throws -> CommunityNotification {
+        let data: [String: Any] = [
+            "notification_id": id, "source_type": source,
+            "payload_ref": "notification-event:v1:private-event", "display_text": "   ",
+            "is_read": false, "created_at": "2026-12-27T01:00:00Z",
+            "source_actor": ["actor_id": "act_1", "username": "Mira"],
+            "target": ["type": type, "id": target]
+        ]
+        let payload: [String: Any] = [
+            "success": true, "data": [data], "unread_count": 1,
+            "meta": ["total": 1, "page": 1, "per_page": 20]
+        ]
+        let raw = try JSONSerialization.data(withJSONObject: payload)
+        let response = try JSONDecoder().decode(NotificationInboxResponse.self, from: raw)
+        let page = try NetworkNotificationService.map(response: response)
+        return try XCTUnwrap(page.items.first)
+    }
+
+    func testOnlyMatchingTargetsCanNavigateAndNoInternalReferenceIsDisplayed() throws {
+        let follow = try notification(source: "follow", type: "ACTOR", target: "act_1")
+        XCTAssertEqual(follow.target, .actor("act_1"))
+        XCTAssertEqual(follow.displayText, "New notification")
+        XCTAssertEqual(try notification(source: "comment", type: "ASSET", target: "card.2").target, .asset("card.2"))
+        for (source, type, id) in [
+            ("follow", "ACTOR", "act_2"), ("follow", "ASSET", "card"),
+            ("like", "ACTOR", "act_1"), ("comment", "ASSET", "../bad"),
+            ("comment", "ASSET", "card "), ("like", "ASSET", String(repeating: "n", count: 65))
+        ] {
+            XCTAssertEqual(try notification(source: source, type: type, target: id).target, .legacy)
+        }
+    }
+
+    func testInvalidNotificationIdentityCannotReachTheReadEndpoint() throws {
+        XCTAssertThrowsError(try notification(id: "../a", source: "like", type: "ASSET", target: "card")) {
+            XCTAssertEqual($0 as? NotificationInboxError, .contract(code: "invalid_notification_id"))
+        }
+    }
+}
+
+@MainActor
 final class AuthNoteAccessTests: XCTestCase {
     func testAdministratorOpensScopedNotesOnlyWhileOnlineAndVerified() {
         let auth = AuthManager.shared

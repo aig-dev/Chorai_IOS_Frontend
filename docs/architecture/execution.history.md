@@ -1,5 +1,11 @@
 # Execution boundary history
 
+## 2026-12-27 — Inbox parity
+
+Fixed a regression where a failed read restored the count from before another successful tap. The inbox now serializes actions, rejects canceled reads before dispatch and refreshes after an uncertain bulk reply. Its adapter follows the same ID, source and text rules as Web. The Unread filter can find a match beyond a fully read first page.
+
+Verified with 13 CoreFlow inbox tests, two hosted adapter tests, three simulator UI journeys and the Web to iOS read handoff against a temporary Go and PostgreSQL instance. The fixture uses the existing filter and row actions. APNs device delivery remains a separate check.
+
 ## 2026-12-27 — Chat receipts
 
 Added source links, updated and unavailable states, long-press save and verified reopen to the native conversation. A simulator and Chromium exercised one conversation against a local API with a controlled answer, including a repeated save, source changes and processing withdrawal. The Merge rail test now checks measured bounds on the New note button across indentation changes.

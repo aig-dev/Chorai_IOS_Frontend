@@ -6287,6 +6287,21 @@ final class ArcNoteUITests: XCTestCase {
         captureVisual("device-alerts-inbox")
     }
 
+    func testUnreadFilterFindsOlderPagesAndOpensTheConfirmedRow() {
+        app.launchArguments.append("--ui-test-notification-inbox")
+        app.launchEnvironment["CHORAI_NOTIFICATION_FIXTURE_MODE"] = "older-unread"
+        app.launch()
+        waitFor("notification.row.seen_0")
+        app.buttons["Notification filters"].tap()
+        tap("notification.filter.unread")
+        XCTAssertFalse(app.buttons["notification.row.seen_0"].exists)
+        tap("notification.row.ntf_follow")
+        XCTAssertEqual(waitFor("notification.fixture.actor-destination").label, "act_source")
+        app.navigationBars.buttons.firstMatch.tap()
+        waitFor("notification.row.ntf_system")
+        XCTAssertFalse(app.buttons["notification.row.ntf_follow"].exists)
+    }
+
     func testNotificationInboxUIContract() throws {
         app.launchArguments.append("--ui-test-notification-inbox")
         app.launchEnvironment["CHORAI_NOTIFICATION_FIXTURE_MODE"] = "loaded"
