@@ -40,6 +40,8 @@ The Go fixture issues a private invitation and a local email verification code. 
 
 ## Inbox actions
 
+The collapsed filter keeps its selected appearance and reports the current choice and expansion state to VoiceOver. An empty Unread list says **No unread notifications** once paging and read operations finish. **Show all** restores the unfiltered history in place.
+
 [The inbox](../../ArcNote/NotificationView.swift) refreshes from the current account on return. [The store](../../Packages/CoreFlow/Sources/CoreFlow/NotificationInboxStore.swift) allows one read or page request at a time and restores the exact unread count on a failed row action. A successful read may open its destination once. **Unread** follows older pages when the server still counts unread rows. A repeated page without new IDs stops pagination.
 
 **Read All** writes one server snapshot and then refreshes the loaded pages. A lost reply may mean the write succeeded. A generic retry only reads the inbox. Only a new tap on **Read All** may include newer arrivals.
@@ -180,6 +182,8 @@ CardPreviewValue(input: card.previewInput(snapshotID: snapshotID)) { value in
 Production views use the shared reader. Explicit DEBUG visual-fixture roots inject an isolated reader/cache; this does not grant anonymous product access.
 
 ### Library search and sorting
+
+The visible tabs are Curator, Library and Chat. Existing navigation identifiers stay stable. For an owned search, a connection failure, timeout, HTTP 408, 429 or 5xx on a later page leaves prior rows visible. Retry asks for the failed page of the same submitted query. A different session, changed owner or invalid result clears the rows. The UI gate exercises requests for pages 1, 2 and 2 and then a separate invalid-owner response.
 
 Owned search uses the same authenticated pages as Web. Opening the final visible result requests the next page. Changing sort restarts the query. Retire both previews and queued results on session change. Foreground refresh uses the last submitted text. The selection sheet and collection search retain their own limits.
 
@@ -539,6 +543,8 @@ Flow and remote Library previews use NoteMediaPreview. Only an exact current-ori
 
 ### Local Library share identity and session ownership
 
+The owner menu puts Share after Merge. Link notes opens the note picker. Visibility… opens the existing audience choices. A private note offers **Copy link for myself** directly. Public links and image exports use separate system actions, **Share link** and **Share image**. If only the image fails, the current link remains available. If both fail, Try Again requests the missing link as well as the image. An available image can still be shared while the link is retried.
+
 NetworkCoreShareService resolves a local-note identifier through the existing LocalNotesController.cloudAssetID at every preview, image and pin dispatch. The local NOTE must belong to the current account/environment and be synchronized with current online eligibility. An unresolved local identifier returns retryable note_not_yet_synced before HTTP; explicit retry resolves current state again. Canonical server IDs keep their direct path. This adapter does not initiate synchronization or maintain another identity store.
 
 The service captures the original session check at creation. On MainActor it checks that session, resolves the identifier, checks again and creates the eager publisher without an intervening suspension. Successful and failed responses recheck the original session and task cancellation before delivery. Retired operations cannot dispatch with a replacement account or deliver their late result. This does not undo a request already sent. The same ordinary NOTE is exercised through the actual Library menu, protected preview/image and native system share sheet; the test opens the sheet without sending to a recipient. Final regression and cleanup evidence is recorded in the [share qualification](../qa/2026-11-28-share-runtime.md).
@@ -587,6 +593,8 @@ the original message and settlement. Source qualification and remaining release
 boundaries belong to the [Chat recovery QA record](../qa/2026-11-28-chat-send-recovery.md).
 
 ## Receiving a system share
+
+With `CHORAI_EDITOR_HANDOFF=1`, the hosted checks split enqueue and activation across processes. Web must find no matching note before import. The same owner activates the app and replays the same file. A different actor cannot read it. Web finds exactly one private note with the thought, quotation and sanitized link. One deliberate edit leaves two document versions in PostgreSQL. Controlled foreground events test the handoff. Actual extension delivery from other apps still needs a signed phone.
 
 The app and ChoraiShare target require the App Group `group.com.michen.arcnote.capture`. The extension bundle ID is `com.michen.arcnote.share`. Both targets use the same Local or Production configuration. Regenerate both signing profiles with the group enabled. Match the extension's build and marketing versions when advancing the app version.
 

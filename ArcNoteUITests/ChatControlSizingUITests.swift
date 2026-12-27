@@ -110,12 +110,12 @@ final class ChatEmptyStateUITests: XCTestCase {
 
         explore.tap()
 
-        let exploreTab = app.tabBars.buttons["Explore"]
+        let exploreTab = app.tabBars.buttons["Curator"]
         XCTAssertTrue(exploreTab.isSelected,
                       "The empty-state action must use the existing Explore tab")
         XCTAssertTrue(element("screen.flow.content", in: app)
             .waitForExistence(timeout: 10))
-        XCTAssertFalse(app.navigationBars["Explore"].buttons["Back"].exists,
+        XCTAssertFalse(app.navigationBars["Curator"].buttons["Back"].exists,
                        "Explore must not be pushed as a second navigation stack")
 
         app.tabBars.buttons["Chat"].tap()
@@ -139,7 +139,7 @@ final class ChatEmptyStateUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(explore.frame.height, 48)
         capture(app, "chat-two-chora-accessibility")
         explore.tap()
-        XCTAssertTrue(app.tabBars.buttons["Explore"].isSelected)
+        XCTAssertTrue(app.tabBars.buttons["Curator"].isSelected)
     }
 
     private func openEmptyChat(accessibilitySize: Bool = false) -> XCUIApplication {

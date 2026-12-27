@@ -1,5 +1,11 @@
 # Execution boundary history
 
+## 2026-12-27 — Sharing, search and unread results
+
+Aligned the visible tab names and the Library menu with Web. Separated private link copying from image export and verified that retrying and copying do not submit a visibility write. Kept earlier search results on a temporary page failure and added Show all for an empty filtered inbox. The simulator gate covers all three paths. The [local API check](execution.md#receiving-a-system-share) also verifies the queue before and after activation, replay, actor isolation and Web continuation.
+
+The broader simulator run found two stale assertions. Look up the timestamp inside its message and keep the 44 pt minimum menu target, allowing one floating point step at the accessibility coordinate. A repeat package run crashed in the late relationship read test. Thread Sanitizer reproduced a race between the test polling its request list and the mock appending to it. Isolating that test service on MainActor removed the unchecked conformance. All 85 editing store cases and ten repeats of the two late result tests then passed under Thread Sanitizer. The shipping editing service is unchanged.
+
 ## 2026-12-27 — Inbox parity
 
 Fixed a regression where a failed read restored the count from before another successful tap. The inbox now serializes actions, rejects canceled reads before dispatch and refreshes after an uncertain bulk reply. Its adapter follows the same ID, source and text rules as Web. The Unread filter can find a match beyond a fully read first page.

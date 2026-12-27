@@ -113,11 +113,31 @@ final class LibrarySearchManager: ObservableObject {
     }
 
     func loadMore(ifLast id: String) {
-        guard !isLoading, results.last?.id == id, let owned, let nextPage else { return }
+        guard !isLoading, error == nil, results.last?.id == id, let owned, let nextPage else { return }
         load(owned, page: nextPage)
     }
 
+    func retryPage() {
+        guard !isLoading, error != nil, let owned, let nextPage else { return }
+        load(owned, page: nextPage)
+    }
+
+    private func isCurrent(_ query: OwnedQuery) -> Bool {
+        AuthManager.shared.cardReadSession == query.session && AuthManager.shared.currentUser?.id == query.owner
+    }
+
+    private func canRetryPage(_ failure: NetworkError) -> Bool {
+        switch failure {
+        case .timeout, .networkError: return true
+        default:
+            guard let status = failure.cardReadStatus else { return false }
+            return status == 408 || status == 429 || (500..<600).contains(status)
+        }
+    }
+
     private func load(_ submitted: OwnedQuery, page: Int) {
+        guard isCurrent(submitted) else { clear(); error = .unauthorized; return }
+        error = nil
         isLoading = true
         nextPage = nil
         requestCancellable = NetworkManager.shared.getOwnedLibraryPage(
@@ -134,13 +154,16 @@ final class LibrarySearchManager: ObservableObject {
             guard let self, self.owned?.id == submitted.id else { return }
             self.isLoading = false
             if case let .failure(error) = completion {
-                self.clear()
+                if self.isCurrent(submitted), page > 1, !self.results.isEmpty, self.canRetryPage(error) {
+                    self.nextPage = page
+                } else {
+                    self.clear()
+                }
                 self.error = error
             }
         }, receiveValue: { [weak self] success, meta, cards in
             guard let self, self.owned?.id == submitted.id else { return }
-            guard AuthManager.shared.cardReadSession == submitted.session,
-                  AuthManager.shared.currentUser?.id == submitted.owner else { self.clear(); return }
+            guard self.isCurrent(submitted) else { self.clear(); return }
             guard success, meta.page == page, (1...100).contains(meta.perPage),
                   cards.count <= meta.perPage, meta.total >= cards.count,
                   cards.allSatisfy({ $0.source.ownerActorId == submitted.owner && $0.source.isOwner != false }) else {
@@ -221,6 +244,16 @@ struct LibrarySearchResultsView: View {
                     ForEach(manager.results) { result in
                         resultCard(result)
                             .onAppear { manager.loadMore(ifLast: result.id) }
+                    }
+                    if manager.error != nil {
+                        VStack(spacing: 4) {
+                            Text("Couldn’t load more notes.")
+                                .font(.footnote)
+                                .foregroundStyle(ChoraiTheme.secondaryInk)
+                            Button("Try Again", action: manager.retryPage)
+                                .frame(minWidth: 120, minHeight: 44)
+                                .accessibilityIdentifier("home.search.retry")
+                        }
                     }
                 }
             }

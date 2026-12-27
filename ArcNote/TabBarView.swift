@@ -558,7 +558,7 @@ struct TabBarView: View {
                     sparkResumeRootSourceAssetID: sparkResumeRootSourceAssetID
                 )
                 }
-                .tabItem { Label("Explore", systemImage: "safari").accessibilityIdentifier("tab.flow") }
+                .tabItem { Label("Curator", systemImage: "safari").accessibilityIdentifier("tab.flow") }
                 .tag(CoreTab.flow)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -583,7 +583,7 @@ struct TabBarView: View {
                         handleLibrarySurfaceVisibilityChanged
                 )
                 }
-                    .tabItem { Label("Home", systemImage: "square.stack").accessibilityIdentifier("tab.library") }
+                    .tabItem { Label("Library", systemImage: "square.stack").accessibilityIdentifier("tab.library") }
                 .tag(CoreTab.library)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 

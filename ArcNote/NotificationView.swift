@@ -42,6 +42,7 @@ struct NotificationView: View {
                 actionError
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("screen.notification-inbox")
         .foregroundStyle(ChoraiTheme.ink)
         .tint(ChoraiTheme.accent)
@@ -55,11 +56,12 @@ struct NotificationView: View {
                         showFilterTags.toggle()
                     }
                 } label: {
-                    Image(systemName: "line.3.horizontal.decrease")
+                    Image(systemName: selectedFilter == .all
+                          ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
                         .frame(minWidth: 44, minHeight: 44)
                 }
                 .accessibilityLabel("Notification filters")
-                .accessibilityValue(showFilterTags ? "Expanded" : "Collapsed")
+                .accessibilityValue("\(selectedFilter.rawValue.capitalized), \(showFilterTags ? "expanded" : "collapsed")")
                 .accessibilityIdentifier("notification.filter-toggle")
             }
         }
@@ -178,7 +180,9 @@ struct NotificationView: View {
             emptyView
         case .ready, .loadingMore:
             if store.filteredItems(selectedFilter).isEmpty {
-                if selectedFilter == .unread && store.hasMore && store.unreadCount > 0 {
+                if store.phase == .loadingMore || store.isMarkingAll || !store.mutatingIDs.isEmpty {
+                    loadingView
+                } else if store.hasMore && (selectedFilter != .unread || store.unreadCount > 0) {
                     loadingView.task(id: store.items.count) { store.loadMore() }
                 } else {
                     emptyView
@@ -218,16 +222,31 @@ struct NotificationView: View {
         }
     }
 
+    private var emptyMessage: String {
+        switch selectedFilter {
+        case .all: "No notifications"
+        case .unread: "No unread notifications"
+        case .activity: "No activity notifications"
+        case .system: "No system notifications"
+        }
+    }
+
     private var emptyView: some View {
         VStack(spacing: 12) {
             Spacer()
             Image(systemName: "bell.slash")
                 .font(.largeTitle.weight(.light))
                 .foregroundColor(ChoraiTheme.secondaryInk)
-            Text("No notifications")
+            Text(emptyMessage)
                 .font(.body.weight(.medium))
                 .foregroundColor(ChoraiTheme.secondaryInk)
                 .accessibilityIdentifier("notification.list.empty")
+            if selectedFilter != .all {
+                Button("Show all") { selectedFilter = .all }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minWidth: 88, minHeight: 44)
+                    .accessibilityIdentifier("notification.show-all")
+            }
             Spacer()
         }
         .frame(maxWidth: .infinity)

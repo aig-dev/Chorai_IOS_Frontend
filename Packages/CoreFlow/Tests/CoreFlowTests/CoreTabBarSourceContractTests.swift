@@ -5,7 +5,7 @@ final class CoreTabBarSourceContractTests: XCTestCase {
     func testProductRootUsesNativeTabsWithStableDestinations() throws {
         let source = try String(contentsOf: Self.repositoryRoot.appendingPathComponent("ArcNote/TabBarView.swift"), encoding: .utf8)
         XCTAssertTrue(source.contains("TabView(selection: Binding("))
-        for (destination, name, symbol) in [("flow", "Explore", "safari"), ("library", "Home", "square.stack"), ("chat", "Chat", "bubble.left.and.bubble.right")] {
+        for (destination, name, symbol) in [("flow", "Curator", "safari"), ("library", "Library", "square.stack"), ("chat", "Chat", "bubble.left.and.bubble.right")] {
             XCTAssertTrue(source.contains(".tag(CoreTab.\(destination))"))
             XCTAssertTrue(source.contains("Label(\"\(name)\", systemImage: \"\(symbol)\")"))
             XCTAssertTrue(source.contains("\"tab.\(destination)\""))

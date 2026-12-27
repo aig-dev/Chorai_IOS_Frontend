@@ -13,8 +13,8 @@ final class RootHeaderAlignmentUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.tabBars.buttons["Chat"].waitForExistence(timeout: 10))
         capture(app, "root-explore")
-        app.tabBars.buttons["Home"].tap()
-        XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 10))
         capture(app, "root-home")
         app.tabBars.buttons["Chat"].tap()
         let bar = app.navigationBars["Chat"]
@@ -23,13 +23,12 @@ final class RootHeaderAlignmentUITests: XCTestCase {
         XCTAssertTrue(menu.isHittable)
         XCTAssertTrue(app.buttons["chat.search"].isHittable)
         XCTAssertFalse(bar.buttons["Back"].exists)
-        XCTAssertGreaterThanOrEqual(menu.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(menu.frame.height, 44)
+        assertMenuTarget(menu)
         capture(app, "root-chat")
         menu.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["side-menu.close"].waitForExistence(timeout: 5))
         app.buttons["side-menu.close"].tap()
-        app.tabBars.buttons["Explore"].tap()
+        app.tabBars.buttons["Curator"].tap()
         app.tabBars.buttons["Chat"].tap()
         XCTAssertTrue(bar.exists)
         XCTAssertTrue(menu.isHittable)
@@ -40,7 +39,7 @@ final class RootHeaderAlignmentUITests: XCTestCase {
         app.launchArguments = ["--dev-preview"]
         app.launch()
         XCTAssertTrue(app.tabBars.buttons["Chat"].waitForExistence(timeout: 10))
-        for title in ["Explore", "Home", "Chat"] {
+        for title in ["Curator", "Library", "Chat"] {
             app.tabBars.buttons[title].tap()
             let navigationBar = app.navigationBars[title]
             XCTAssertTrue(navigationBar.waitForExistence(timeout: 5))
@@ -52,8 +51,7 @@ final class RootHeaderAlignmentUITests: XCTestCase {
             let close = app.buttons["side-menu.close"]
             XCTAssertTrue(close.waitForExistence(timeout: 5))
             XCTAssertTrue(close.isHittable)
-            XCTAssertGreaterThanOrEqual(close.frame.width, 44)
-            XCTAssertGreaterThanOrEqual(close.frame.height, 44)
+            assertMenuTarget(close)
             let presentation = app.descendants(matching: .any)["side-menu.presentation"].firstMatch
             XCTAssertTrue(presentation.exists)
             XCTAssertEqual(presentation.frame.minY, app.frame.minY, accuracy: 1)
@@ -97,6 +95,14 @@ final class RootHeaderAlignmentUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["spark.card.fixture-spark-nia"].firstMatch.waitForExistence(timeout: 12))
         assertNoPositionCounter(app)
         capture(app, "spark-no-counter")
+    }
+
+    private func assertMenuTarget(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let frame = button.frame
+        // AX subtracts fractional screen coordinates. Allow one representable step at that coordinate.
+        let roundoff = max(frame.maxX.ulp, frame.maxY.ulp)
+        XCTAssertGreaterThanOrEqual(frame.width + roundoff, 44, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(frame.height + roundoff, 44, file: file, line: line)
     }
 
     private func assertNoPositionCounter(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {

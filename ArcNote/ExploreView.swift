@@ -102,7 +102,7 @@ struct ExploreView: View {
             .padding(.top, gridMode ? 12 : 8).padding(.bottom, 12)
         }
         .choraiPageBackground()
-        .navigationTitle(isSearchMode ? "Search" : "Explore")
+        .navigationTitle(isSearchMode ? "Search" : "Curator")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbar { exploreToolbar }
@@ -185,7 +185,7 @@ struct ExploreView: View {
                 }
         }
         ToolbarItem(placement: .principal) {
-            Text(isSearchMode ? "Search" : "Explore")
+            Text(isSearchMode ? "Search" : "Curator")
                 .font(.headline)
                 .foregroundStyle(.primary)
                 #if DEBUG

@@ -280,7 +280,7 @@ final class LinkPopupManager: ObservableObject {
     }
 
     var pickerTitle: String {
-        presentationMode == .selectionOnly ? "Choose a note" : "Link"
+        presentationMode == .selectionOnly ? "Choose a note" : "Link notes"
     }
 
     var candidateHeading: String {
@@ -402,7 +402,7 @@ struct LinkPopupView: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            Text("Link cards")
+            Text(manager.pickerTitle)
                 .font(.system(size: 1))
                 .foregroundStyle(.clear)
                 .frame(width: 1, height: 1)

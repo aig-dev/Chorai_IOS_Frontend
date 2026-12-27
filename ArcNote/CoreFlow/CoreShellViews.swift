@@ -7,8 +7,8 @@ struct CoreTabBar: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            tab(.flow, label: "Explore", symbol: "safari", identifier: "flow")
-            tab(.library, label: "Home", symbol: "square.stack", identifier: "library")
+            tab(.flow, label: "Curator", symbol: "safari", identifier: "flow")
+            tab(.library, label: "Library", symbol: "square.stack", identifier: "library")
             tab(.chat, label: "Chat", symbol: "bubble.left.and.bubble.right", identifier: "chat")
         }
         .padding(6)

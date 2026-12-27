@@ -486,7 +486,7 @@ struct HomeView: View {
             .accessibilityIdentifier("side-menu.open")
         }
         ToolbarItem(placement: .principal) {
-            Text("Home")
+            Text("Library")
                 .font(.headline)
                 .foregroundStyle(.primary)
                 #if DEBUG
@@ -723,7 +723,7 @@ struct HomeView: View {
         }
         .choraiPageBackground()
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("Home")
+        .navigationTitle("Library")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbar { libraryToolbar }

@@ -257,7 +257,7 @@ final class ArcNoteUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["local-preview.indicator"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["welcome.login"].exists)
-        for title in ["Home", "Chat", "Explore"] {
+        for title in ["Library", "Chat", "Curator"] {
             let tab = app.tabBars.buttons[title]
             XCTAssertTrue(tab.waitForExistence(timeout: 5))
             tab.tap()
@@ -288,7 +288,7 @@ final class ArcNoteUITests: XCTestCase {
         card.tap()
         XCTAssertTrue(app.otherElements["screen.detail.content"].waitForExistence(timeout: 8)
             || app.staticTexts["screen.detail.loaded"].exists)
-        XCTAssertFalse(app.tabBars.buttons["Explore"].isHittable, "The reader uses the full destination height")
+        XCTAssertFalse(app.tabBars.buttons["Curator"].isHittable, "The reader uses the full destination height")
         let detailShot = XCTAttachment(screenshot: app.screenshot())
         detailShot.name = "Native reform reader"
         detailShot.lifetime = .keepAlways
@@ -302,15 +302,15 @@ final class ArcNoteUITests: XCTestCase {
         app.navigationBars["Note"].buttons.firstMatch.tap()
         XCTAssertTrue(card.waitForExistence(timeout: 5), "Reader returns to the same Grid")
         XCTAssertEqual(mode.value as? String, "Grid")
-        app.tabBars.buttons["Home"].tap()
+        app.tabBars.buttons["Library"].tap()
         XCTAssertTrue(app.buttons["note.create"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.navigationBars["Home"].exists)
+        XCTAssertTrue(app.navigationBars["Library"].exists)
         XCTAssertTrue(app.buttons["note.create"].label.contains("New note"))
         let homeShot = XCTAttachment(screenshot: app.screenshot())
         homeShot.name = "Native reform Home"
         homeShot.lifetime = .keepAlways
         add(homeShot)
-        app.tabBars.buttons["Explore"].tap()
+        app.tabBars.buttons["Curator"].tap()
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         XCTAssertEqual(mode.value as? String, "Grid", "Changing tabs preserves browsing mode")
     }
@@ -339,7 +339,7 @@ final class ArcNoteUITests: XCTestCase {
         captureVisual("remediation-explore-long-summary")
         second.tap()
         XCTAssertTrue(app.staticTexts["screen.detail.loaded"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.tabBars.buttons["Explore"].isHittable)
+        XCTAssertFalse(app.tabBars.buttons["Curator"].isHittable)
         captureVisual("remediation-reader-document")
         app.navigationBars["Note"].buttons.firstMatch.tap()
         XCTAssertTrue(second.waitForExistence(timeout: 5))
@@ -370,7 +370,7 @@ final class ArcNoteUITests: XCTestCase {
         app.launchArguments.append("--dev-preview")
         app.launch()
         XCTAssertTrue(app.staticTexts["local-preview.indicator"].waitForExistence(timeout: 10))
-        app.tabBars.buttons["Home"].tap()
+        app.tabBars.buttons["Library"].tap()
         let filter = waitForButton("home.filter")
         let bodyY = waitFor("home.card.body.preview-note").frame.minY
         filter.tap()
@@ -395,7 +395,7 @@ final class ArcNoteUITests: XCTestCase {
         app.launchArguments.append("--dev-preview")
         app.launch()
         XCTAssertTrue(app.staticTexts["local-preview.indicator"].waitForExistence(timeout: 10))
-        app.tabBars.buttons["Home"].tap()
+        app.tabBars.buttons["Library"].tap()
         let body = waitFor("home.card.body.preview-note")
         let tags = waitFor("home.card.tags.preview-note")
         XCTAssertEqual(tags.frame.minY - body.frame.maxY, 13, accuracy: 2,
@@ -411,7 +411,7 @@ final class ArcNoteUITests: XCTestCase {
         waitForMissing("cardEditorFormattingBar")
         let content = waitFor("cardEditorContent")
         captureVisual("review-editor-after-keyboard-dismiss")
-        XCTAssertFalse(app.tabBars.buttons["Home"].isHittable,
+        XCTAssertFalse(app.tabBars.buttons["Library"].isHittable,
                        "A new draft is a full editor destination, including with its keyboard closed")
         XCTAssertGreaterThan(content.frame.height, app.windows.firstMatch.frame.height * 0.55)
         let tools = waitForButton("cardEditorTools")
@@ -461,9 +461,9 @@ final class ArcNoteUITests: XCTestCase {
         app.launchEnvironment["CHORAI_UI_TEST_AUTH_TOKEN"] = server.token
         app.launchEnvironment["CHORAI_UI_TEST_ACTOR_ID"] = server.actorID
         app.launch()
-        XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 15))
-        app.tabBars.buttons["Home"].tap()
-        XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Library"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["note.create"].label.contains("New note"))
         let noteMenu = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.card.menu.")).firstMatch
         XCTAssertTrue(noteMenu.waitForExistence(timeout: 10))
@@ -486,15 +486,45 @@ final class ArcNoteUITests: XCTestCase {
         XCTAssertEqual(back.label, "Close note", "Opening an unchanged note must not request a save")
         back.tap()
         XCTAssertTrue(app.buttons["note.create"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.tabBars.buttons["Home"].isHittable)
+        XCTAssertTrue(app.tabBars.buttons["Library"].isHittable)
         waitFor("home.card.body.\(noteIdentifier)").tap()
         let directBack = waitForButton("cardEditorLeadingAction")
         assertRenderedEditorParagraph("Recent field note 22")
-        XCTAssertFalse(app.tabBars.buttons["Home"].isHittable,
+        XCTAssertFalse(app.tabBars.buttons["Library"].isHittable,
                        "Opening an existing note directly must also cover the browsing tab bar")
         directBack.tap()
         XCTAssertTrue(waitForButton("note.create").isHittable)
-        XCTAssertTrue(app.tabBars.buttons["Home"].isHittable)
+        XCTAssertTrue(app.tabBars.buttons["Library"].isHittable)
+    }
+
+    func testPrivateShareRecoversLinkWhenImageIsUnavailableAndNeverPublishes() throws {
+        let server = try RecentNotesServer(libraryFixture: .activeNote)
+        defer { app.terminate(); server.stop() }
+        app.launchEnvironment = [APIEnvironment.overrideEnvironmentKey: try server.start(), "CHORAI_UI_TEST": "1",
+            "CHORAI_UI_TEST_AUTH_TOKEN": server.token, "CHORAI_UI_TEST_ACTOR_ID": server.actorID]
+        app.launch()
+        openOrdinaryLibrary()
+        let menu = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.card.menu.local-note:")).firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        menu.tap()
+        XCTAssertTrue(waitForButton("popup-menu.item.link").label.contains("Link notes"))
+        XCTAssertTrue(waitForButton("popup-menu.item.public").label.contains("Visibility"))
+        captureVisual("owner-actions")
+        tap("popup-menu.item.share")
+        waitForButton("share-card.retry")
+        XCTAssertFalse(app.buttons["share-card.link"].exists)
+        server.allowShareDetail()
+        tap("share-card.retry")
+        let copy = waitForButton("share-card.link")
+        XCTAssertEqual(copy.label, "Copy link for myself")
+        XCTAssertTrue(waitForButton("share-card.retry").isEnabled)
+        captureVisual("owner-share")
+        copy.tap()
+        waitForLabel("share-card.link", expected: "Link copied")
+        tapButton("share-card.close")
+        menu.tap()
+        XCTAssertTrue(waitForButton("popup-menu.item.public").label.contains("Visibility"))
+        XCTAssertEqual(server.visibilityPostCount, 0)
     }
 
     func testLibraryPrivacyRecoversLostReceiptInReopenedEditor() throws {
@@ -699,8 +729,8 @@ final class ArcNoteUITests: XCTestCase {
         app.launchEnvironment["CHORAI_UI_TEST_AUTH_TOKEN"] = server.token
         app.launchEnvironment["CHORAI_UI_TEST_ACTOR_ID"] = server.actorID
         app.launch()
-        XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 15))
-        app.tabBars.buttons["Home"].tap()
+        XCTAssertTrue(app.tabBars.buttons["Library"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["Library"].tap()
         let menu = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.card.menu.local-note:")).firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 15))
         let localID = String(menu.identifier.dropFirst("home.card.menu.".count))
@@ -753,8 +783,8 @@ final class ArcNoteUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["local-preview.indicator"].waitForExistence(timeout: 10))
         waitForButton("side-menu.open").tap()
         waitForButton("side-menu.item.Favorites").tap()
-        XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.tabBars.buttons["Home"].isSelected)
+        XCTAssertTrue(app.tabBars.buttons["Library"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Library"].isSelected)
         let collections = app.segmentedControls.buttons["Collections"]
         XCTAssertTrue(collections.waitForExistence(timeout: 5))
         XCTAssertTrue(collections.isSelected, "A first visit from the sidebar keeps the requested Collections scope")
@@ -777,7 +807,7 @@ final class ArcNoteUITests: XCTestCase {
         captureVisual("fidelity-link")
         waitForButton("linkPopupCancel").tap()
         waitForMissing("linkPopup")
-        app.tabBars.buttons["Home"].tap()
+        app.tabBars.buttons["Library"].tap()
         waitForButton("home.card.menu.preview-note").tap()
         waitForButton("popup-menu.item.share").tap()
         XCTAssertTrue(waitFor("screen.share-card").exists)
@@ -4133,6 +4163,7 @@ final class ArcNoteUITests: XCTestCase {
             "popup-menu.item.share",
             "popup-menu.item.link",
             "popup-menu.item.edit",
+            "popup-menu.item.merge",
         ]
         let actions = identifiers.map { waitForButton($0) }
         let actualActions = app.buttons.matching(
@@ -4156,6 +4187,9 @@ final class ArcNoteUITests: XCTestCase {
             surface.frame.insetBy(dx: -1, dy: -1).contains(actionBounds)
         )
         XCTAssertEqual(actions[0].frame.width, 90, accuracy: 1)
+        XCTAssertEqual(actions[2].label, "Link notes")
+        XCTAssertEqual(actions[4].frame.midX, surface.frame.midX, accuracy: 1)
+        XCTAssertGreaterThan(actions[4].frame.minY, actions[2].frame.maxY)
         captureVisual("shared-action-box-grid2x2-centered")
         dismissActionBoxFromBackdrop(
             surfaceIdentifier: "popup-menu.overlay.surface",
@@ -5163,7 +5197,7 @@ final class ArcNoteUITests: XCTestCase {
         tap("deletion.done")
         waitFor("signin.email")
         waitForSessionPhase("signed-out", timeout: 10)
-        XCTAssertFalse(app.tabBars.buttons["Home"].exists)
+        XCTAssertFalse(app.tabBars.buttons["Library"].exists)
     }
 
     func testAccountPrivacyOpensBothLegalDocuments() throws {
@@ -5591,6 +5625,39 @@ final class ArcNoteUITests: XCTestCase {
         XCTAssertTrue(libraryPlus.isHittable)
         libraryPlus.tap()
         waitFor("cardEditorContent")
+    }
+
+    func testLibrarySearchRetriesOnlyTheFailedPageAndClearsAnInvalidOwner() throws {
+        continueAfterFailure = false
+        let server = try RecentNotesServer(libraryFixture: .activeNote)
+        defer { app.terminate(); server.stop() }
+        app.launchEnvironment = [APIEnvironment.overrideEnvironmentKey: try server.start(), "CHORAI_UI_TEST": "1",
+            "CHORAI_UI_TEST_AUTH_TOKEN": server.token, "CHORAI_UI_TEST_ACTOR_ID": server.actorID]
+        app.launch()
+        openOrdinaryLibrary()
+        tapButton("home.search")
+        let input = app.textFields["home.search.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap()
+        input.typeText("field\n")
+        let retry = waitForButton("home.search.retry")
+        XCTAssertEqual(server.searchPages, [1, 2])
+        XCTAssertTrue(exists("card.home.ast_22", timeout: 2))
+        XCTAssertTrue(retry.isHittable)
+        captureVisual("library-page-retry")
+        retry.tap()
+        waitFor("card.home.ast_21")
+        XCTAssertTrue(exists("card.home.ast_22", timeout: 2))
+        XCTAssertEqual(server.searchPages, [1, 2, 2])
+        XCTAssertFalse(retry.exists)
+
+        tapButton("home.search.clear")
+        input.tap()
+        input.typeText("invalid\n")
+        waitForButton("home.search.retry")
+        XCTAssertEqual(server.searchPages, [1, 2, 2, 1, 2])
+        XCTAssertFalse(exists("card.home.ast_22", timeout: 1))
+        XCTAssertFalse(exists("card.home.ast_21", timeout: 1))
     }
 
     func testLibrarySearchTransformsHeaderAndWaitsForKeyboardSubmit() {
@@ -6025,19 +6092,11 @@ final class ArcNoteUITests: XCTestCase {
             "/fixture-partner-avatar.png"
         )
         tap("chat.conversation.conversation_attachment")
-        let timestamp = app.staticTexts
-            .matching(identifier: "chat.message.message_with_attachment")
-            .firstMatch
+        let message = waitFor("chat.message.message_with_attachment")
+        let timestamp = message.staticTexts["2020-01-01"]
         XCTAssertTrue(timestamp.waitForExistence(timeout: 10))
         XCTAssertEqual(timestamp.label, "2020-01-01")
-        let messageElements = app.descendants(matching: .any)
-            .matching(identifier: "chat.message.message_with_attachment")
-            .allElementsBoundByIndex
-        XCTAssertTrue(
-            messageElements.contains {
-                ($0.value as? String) == "/fixture-partner-avatar.png"
-            }
-        )
+        XCTAssertEqual(message.value as? String, "/fixture-partner-avatar.png")
         XCTAssertEqual(
             waitFor("chat.attachment.avatar.ast_fixture_note").value as? String,
             "/fixture-avatar.png"
@@ -6302,6 +6361,28 @@ final class ArcNoteUITests: XCTestCase {
         XCTAssertFalse(app.buttons["notification.row.ntf_follow"].exists)
     }
 
+    func testCollapsedUnreadFilterExplainsEmptyResultsAndRestoresReadHistory() {
+        app.launchArguments.append("--ui-test-notification-inbox")
+        app.launchEnvironment["CHORAI_NOTIFICATION_FIXTURE_MODE"] = "loaded"
+        app.launch()
+        waitFor("notification.row.ntf_follow")
+        let toggle = app.buttons["Notification filters"]
+        toggle.tap()
+        tap("notification.filter.unread")
+        app.buttons["Read All"].tap()
+        waitFor("notification.list.empty")
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "Unread, collapsed")
+        XCTAssertEqual(waitFor("notification.list.empty").label, "No unread notifications")
+        captureVisual("unread-collapsed")
+        tapButton("notification.show-all")
+        waitFor("notification.row.ntf_system")
+        XCTAssertEqual(waitForButton("notification.row.ntf_follow").value as? String, "Read")
+        XCTAssertEqual(toggle.value as? String, "All, collapsed")
+        XCTAssertFalse(app.buttons["notification.show-all"].exists)
+        captureVisual("read-history")
+    }
+
     func testNotificationInboxUIContract() throws {
         app.launchArguments.append("--ui-test-notification-inbox")
         app.launchEnvironment["CHORAI_NOTIFICATION_FIXTURE_MODE"] = "loaded"
@@ -6385,8 +6466,8 @@ final class ArcNoteUITests: XCTestCase {
         let libraryTab = waitFor("tab.library")
         let chatTab = waitFor("tab.chat")
 
-        XCTAssertEqual(flowTab.label, "Explore")
-        XCTAssertEqual(libraryTab.label, "Home")
+        XCTAssertEqual(flowTab.label, "Curator")
+        XCTAssertEqual(libraryTab.label, "Library")
         XCTAssertEqual(chatTab.label, "Chat")
         assertEqualTabBarHitRegions([flowTab, libraryTab, chatTab])
         XCTAssertTrue(flowTab.isSelected)
@@ -8175,7 +8256,7 @@ final class ArcNoteUITests: XCTestCase {
 
         waitForSessionPhase("signed-out", timeout: 15)
         waitFor("welcome.login", timeout: 15)
-        XCTAssertFalse(app.tabBars.buttons["Home"].exists)
+        XCTAssertFalse(app.tabBars.buttons["Library"].exists)
         app.terminate()
         app.launch()
         waitForSessionPhase("signed-out", timeout: 15)
@@ -10133,7 +10214,7 @@ final class ArcNoteUITests: XCTestCase {
         let cardID = try createSmokeCard(token: session.token, searchToken: marker, isPublic: false)
         defer { app.terminate(); permanentlyCleanUpSmokeCard(id: cardID, token: session.token) }
         launchAuthenticatedApp()
-        app.tabBars.buttons["Home"].tap()
+        app.tabBars.buttons["Library"].tap()
         let row = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "card.home.local-note:"))
             .containing(NSPredicate(format: "label CONTAINS %@", marker)).firstMatch
@@ -10155,7 +10236,7 @@ final class ArcNoteUITests: XCTestCase {
         waitForSmokeCardState(id: cardID, token: session.token) { $0.content.contains(edit) }
         app.terminate()
         launchAuthenticatedApp()
-        app.tabBars.buttons["Home"].tap()
+        app.tabBars.buttons["Library"].tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", edit)).firstMatch.waitForExistence(timeout: 15))
         captureVisual("live-home-relaunched")
 
@@ -10177,7 +10258,7 @@ final class ArcNoteUITests: XCTestCase {
 
         app.terminate()
         launchAuthenticatedApp()
-        app.tabBars.buttons["Home"].tap()
+        app.tabBars.buttons["Library"].tap()
         waitFor("home.card.menu.\(localID)").tap()
         tap("popup-menu.item.remove")
         app.buttons.matching(identifier: "card-action.remove.confirm").firstMatch.tap()
@@ -11071,7 +11152,7 @@ final class ArcNoteUITests: XCTestCase {
             actions.map(\.label),
             [
                 "Background", "Spark", "Merge", "Share",
-                "Link", "Root", "Remove", "Pin",
+                "Link notes", "Root", "Remove", "Pin",
             ]
         )
         XCTAssertFalse(app.buttons["cardEditorRemoveBackgroundButton"].exists)
@@ -13196,7 +13277,7 @@ final class ArcNoteUITests: XCTestCase {
 
     private func systemTab(_ identifier: String) -> XCUIElement? {
         // Native TabView exposes the system button's title, not its Label's ID.
-        let titles = ["tab.flow": "Explore", "tab.library": "Home", "tab.chat": "Chat"]
+        let titles = ["tab.flow": "Curator", "tab.library": "Library", "tab.chat": "Chat"]
         return titles[identifier].map { app.tabBars.buttons[$0] }
     }
 

@@ -21,7 +21,7 @@ final class RecentNotesSyncUITests: XCTestCase {
             "CHORAI_UI_TEST": "1", "CHORAI_UI_TEST_AUTH_TOKEN": server.token,
             "CHORAI_UI_TEST_ACTOR_ID": server.actorID]
         defer { app.terminate() }
-        let home = app.tabBars.buttons["Home"]
+        let home = app.tabBars.buttons["Library"]
         let editor = app.descendants(matching: .any).matching(identifier: "cardEditorBodyWebView").firstMatch
         let close = app.buttons["cardEditorLeadingAction"]
         func open(_ marker: String) {
@@ -321,19 +321,19 @@ final class RecentNotesSyncUITests: XCTestCase {
         ]
         defer { app.terminate() }
         app.launch()
-        XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.tabBars.buttons["Library"].waitForExistence(timeout: 15))
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "CHORAI_UI_TEST_AUTH_TOKEN")
         app.launchEnvironment.removeValue(forKey: "CHORAI_UI_TEST_ACTOR_ID")
         server.restrictVerification()
         app.launch()
         XCTAssertTrue(app.textFields["access.code"].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.tabBars.buttons["Home"].exists)
+        XCTAssertFalse(app.tabBars.buttons["Library"].exists)
         app.terminate()
         server.stop()
         app.launch()
         XCTAssertTrue(app.textFields["access.code"].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.tabBars.buttons["Home"].exists)
+        XCTAssertFalse(app.tabBars.buttons["Library"].exists)
     }
 
     func testOtherDevicePhotoRendersOnHomeAfterOfflineRelaunch() throws {
@@ -356,7 +356,7 @@ final class RecentNotesSyncUITests: XCTestCase {
 
         func openLibraryAndVerifyPhoto() {
             app.launch()
-            let home = app.tabBars.buttons["Home"]
+            let home = app.tabBars.buttons["Library"]
             XCTAssertTrue(home.waitForExistence(timeout: 15))
             home.tap()
             // Check the rendered image itself. The row's label is also present on loading and failure placeholders.
@@ -405,7 +405,7 @@ final class RecentNotesSyncUITests: XCTestCase {
         ]
         defer { app.terminate() }
 
-        let home = app.tabBars.buttons["Home"]
+        let home = app.tabBars.buttons["Library"]
         let editor = app.descendants(matching: .any).matching(identifier: "cardEditorBodyWebView").firstMatch
         let close = app.buttons["cardEditorLeadingAction"]
         func openLibrary() {
@@ -507,7 +507,7 @@ final class RecentNotesSyncUITests: XCTestCase {
         ]
         defer { app.terminate() }
 
-        let home = app.tabBars.buttons["Home"]
+        let home = app.tabBars.buttons["Library"]
         let recent = app.staticTexts.matching(NSPredicate(format: "label == %@", "Recent field note 22")).firstMatch
         let editor = app.descendants(matching: .any).matching(identifier: "cardEditorBodyWebView").firstMatch
         let image = app.images.matching(NSPredicate(format: "label == %@", "Inline image")).firstMatch
@@ -582,7 +582,7 @@ final class RecentNotesSyncUITests: XCTestCase {
 
         func openLibrary() {
             app.launch()
-            let home = app.tabBars.buttons["Home"]
+            let home = app.tabBars.buttons["Library"]
             XCTAssertTrue(home.waitForExistence(timeout: 15), "The verified account should enter the normal app")
             home.tap()
         }
@@ -656,6 +656,8 @@ final class RecentNotesServer: @unchecked Sendable {
     }
     let createLost = XCTestExpectation(description: "The fixture received the full private CREATE")
     let ownerRead = XCTestExpectation(description: "First owner policy GET")
+    private var searchRequests: [Int] = []
+    var searchPages: [Int] { queue.sync { searchRequests } }
     private var ownerReadCount = 0
     var ownerReads: Int { queue.sync { ownerReadCount } }
     private var holdPolicy = false
@@ -685,6 +687,8 @@ final class RecentNotesServer: @unchecked Sendable {
 
     let privacyCommitLost = XCTestExpectation(description: "First committed visibility response lost")
     private var policyAttempts: [(key: String, bytes: Data)] = []
+    private var visibilityPosts = 0
+    var visibilityPostCount: Int { queue.sync { visibilityPosts } }
     var replayedPrivacyExactly: Bool {
         queue.sync { policyAttempts.count == 2 && policyAttempts[0].key == policyAttempts[1].key && policyAttempts[0].bytes == policyAttempts[1].bytes }
     }
@@ -699,6 +703,8 @@ final class RecentNotesServer: @unchecked Sendable {
     private var deleteRequests = 0
     var permanentDeleteRequests: Int { queue.sync { deleteRequests } }
     private var recentNoteChange: RemoteChange?
+    private var shareDetailAvailable = false
+    func allowShareDetail() { queue.sync { shareDetailAvailable = true } }
     private var sawRemoteImage = false
     private var imageBytes: Data?
     private var bodyWriteAttempts = 0
@@ -947,6 +953,7 @@ final class RecentNotesServer: @unchecked Sendable {
                      "space_id": NSNull(), "policy_token": "vp1." + String(repeating: "A", count: 43)] as [String: Any]])
             } else { send(connection, status: 503) }
         case ("POST", "/api/v1/assets/ast_22/visibility"):
+            visibilityPosts += 1
             let base = "vp1." + String(repeating: "A", count: 43)
             guard let key = Self.header("Idempotency-Key", in: request), !key.isEmpty,
                   let json = try? JSONSerialization.jsonObject(with: body) as? [String: String],
@@ -1003,6 +1010,23 @@ final class RecentNotesServer: @unchecked Sendable {
             ] as [String: Any])
         case ("GET", "/api/v1/onboarding/status"):
             send(connection, payload: ["completed": true, "needs_onboarding": false])
+        case ("GET", "/api/cards") where libraryFixture == .activeNote:
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            func value(_ key: String) -> String? { query.first { $0.name == key }?.value }
+            guard value("user_id") == actorID, let search = value("search"),
+                  let page = Int(value("page") ?? ""), [1, 2].contains(page) else {
+                send(connection, status: 400)
+                return
+            }
+            searchRequests.append(page)
+            if page == 2 && search == "field" && searchRequests == [1, 2] {
+                send(connection, status: 503, reason: "service_unavailable")
+                return
+            }
+            var item = makeCard(23 - page)
+            item["author"] = ["author_id": actorID, "author_name": "Reader"]
+            if page == 2 && search == "invalid" { item["owner_actor_id"] = "wrong_owner" }
+            send(connection, payload: [item], meta: ["total": 2, "page": page, "per_page": 1])
         case ("GET", "/api/cards/sync-page"):
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             guard !query.isEmpty else {
@@ -1037,6 +1061,8 @@ final class RecentNotesServer: @unchecked Sendable {
             connection.send(content: Data(header.utf8) + imageBytes, completion: .contentProcessed { _ in connection.cancel() })
         case ("GET", _) where path.hasSuffix("/links"):
             send(connection, payload: ["outgoing_links": [], "incoming_links": [], "linked_cards": []] as [String: [String]])
+        case ("GET", "/api/cards/ast_22") where shareDetailAvailable && libraryFixture == .activeNote:
+            send(connection, payload: cards[0])
         case ("GET", _) where path.hasPrefix("/api/cards/ast_"):
             detailIDs.append(url.lastPathComponent)
             if externalPublication, path == "/api/cards/ast_22" {
@@ -1100,9 +1126,11 @@ final class RecentNotesServer: @unchecked Sendable {
                 "author": ["actor_id": actorID, "username": "Reader"]]
     }
 
-    private func send(_ connection: NWConnection, status: Int = 200, payload: Any = NSNull(), reason: String? = nil) {
+    private func send(_ connection: NWConnection, status: Int = 200, payload: Any = NSNull(),
+                      reason: String? = nil, meta: [String: Int]? = nil) {
         let succeeded = (200..<300).contains(status)
         var response: [String: Any] = ["success": succeeded]
+        if let meta { response["meta"] = meta }
         if succeeded || !(payload is NSNull) { response["data"] = payload }
         if let reason { response["error"] = ["reason": reason, "code": reason, "message": reason] }
         let json = try! JSONSerialization.data(withJSONObject: response)

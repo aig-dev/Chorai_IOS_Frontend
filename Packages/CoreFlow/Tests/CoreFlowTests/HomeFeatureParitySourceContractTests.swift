@@ -32,15 +32,20 @@ final class HomeFeatureParitySourceContractTests: XCTestCase {
         let native = try section("var nativeMenuContent: some View", until: "private func nativeAction", in: menu)
         let owned = try section("case .grid3x3:", until: "case .grid3x2:", in: native)
         let collected = String(native[native.range(of: "case .grid3x2:")!.lowerBound...])
-        for action in ["Edit", "Spark", "Merge", "Share", "Link", "Root", "Remove"] {
+        for action in ["Edit", "Spark", "Merge", "Share", "Link notes", "Root", "Visibility…", "Remove"] {
             XCTAssertTrue(owned.contains("nativeAction(\"\(action)\""), "Missing original owned-card action: \(action)")
         }
-        XCTAssertTrue(owned.contains("(ownedState?.isPublic ?? card.isPublic) ? \"Private\" : \"Public\""))
+        XCTAssertTrue(owned.contains("let isPublic = ownedState?.isPublic ?? card.isPublic"))
+        XCTAssertTrue(owned.contains("identifier: isPublic ? \"private\" : \"public\", action: toggleCardVisibility"))
+        XCTAssertTrue(owned.contains("systemImage: isPublic ? \"globe\" : \"lock\""))
+        let share = try XCTUnwrap(owned.range(of: "nativeAction(\"Share\""))
+        let visibility = try XCTUnwrap(owned.range(of: "nativeAction(\"Visibility…\""))
+        XCTAssertLessThan(share.lowerBound, visibility.lowerBound)
         XCTAssertTrue(owned.contains("(ownedState?.isPinned ?? card.isPinned) ? \"Unpin\" : \"Pin\""))
-        for action in ["View", "Spark", "Merge", "Share", "Link", "Root", "Report"] {
+        for action in ["View", "Spark", "Merge", "Share", "Link notes", "Root", "Report"] {
             XCTAssertTrue(collected.contains("nativeAction(\"\(action)\""), "Missing original collected-card action: \(action)")
         }
-        for ownerOnly in ["Edit", "Remove", "Public", "Private", "Pin"] {
+        for ownerOnly in ["Edit", "Remove", "Public", "Private", "Visibility…", "Pin"] {
             XCTAssertFalse(collected.contains("nativeAction(\"\(ownerOnly)\""))
         }
     }

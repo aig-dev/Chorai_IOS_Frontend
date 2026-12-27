@@ -6,6 +6,9 @@ struct ShareCardView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var store: ShareCardStore
     @State private var destination: NoteLink?
+    @State private var linkAttempt = 0
+    @State private var linkFailed = false
+    @State private var copied = false
     private let cardID: String
 
     init(cardID: String) {
@@ -23,11 +26,26 @@ struct ShareCardView: View {
             Form {
                 Section {
                     if let destination {
-                        ShareLink(item: destination.url) {
-                            Label(destination.ownerOnly ? "Link for myself" : "Share link", systemImage: "link")
-                                .frame(minHeight: 44)
+                        if destination.ownerOnly {
+                            Button {
+                                UIPasteboard.general.url = destination.url
+                                copied = true
+                            } label: {
+                                Label(copied ? "Link copied" : "Copy link for myself",
+                                      systemImage: copied ? "checkmark" : "doc.on.doc")
+                                    .frame(minHeight: 44)
+                            }
+                            .accessibilityIdentifier("share-card.link")
+                        } else {
+                            ShareLink(item: destination.url) {
+                                Label("Share link", systemImage: "link").frame(minHeight: 44)
+                            }
+                            .accessibilityIdentifier("share-card.link")
                         }
-                        .accessibilityIdentifier("share-card.link")
+                    } else if linkFailed && store.phase == .ready {
+                        Button("Retry link") { linkAttempt += 1 }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("share-card.retry-link")
                     }
                     Text("Links keep the note’s privacy. Shared images cannot be recalled.")
                         .font(.footnote)
@@ -61,9 +79,20 @@ struct ShareCardView: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .task(id: cardID) {
-            store.load()
-            destination = try? await NetworkCoreShareService().link(cardID: cardID)
+        .task(id: cardID) { store.load() }
+        .task(id: "\(cardID):\(linkAttempt)") {
+            linkFailed = false
+            destination = nil
+            copied = false
+            let link = try? await NetworkCoreShareService().link(cardID: cardID)
+            guard !Task.isCancelled else { return }
+            destination = link
+            linkFailed = link == nil
+        }
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { copied = false }
         }
         .sheet(item: nativeSharePayload) { payload in
             NativeShareController(items: nativeItems(payload))
@@ -143,7 +172,7 @@ struct ShareCardView: View {
                             .scaledToFit()
                             .frame(width: 18, height: 18)
                     }
-                    Text("Share")
+                    Text("Share image")
                         .font(.body.weight(.semibold))
                 }
                 .foregroundStyle(ChoraiTheme.ink)
@@ -164,11 +193,12 @@ struct ShareCardView: View {
                 .foregroundStyle(ChoraiTheme.secondaryInk)
                 .multilineTextAlignment(.center)
             Button("Try Again") {
+                if destination == nil { linkAttempt += 1 }
                 store.retry()
             }
             .font(.footnote.weight(.semibold))
             .foregroundStyle(ChoraiTheme.ink)
-            .frame(minWidth: 96, minHeight: 40)
+            .frame(minWidth: 96, minHeight: 44)
             .background(Capsule().fill(ChoraiTheme.surface))
             .accessibilityIdentifier("share-card.retry")
             Text(code)

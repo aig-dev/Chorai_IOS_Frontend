@@ -17,7 +17,7 @@ final class ExploreHeaderSourceContractTests: XCTestCase {
         )
         let header = String(explore[menuButtonEnd..<searchButtonStart])
 
-        XCTAssertTrue(header.contains("Text(isSearchMode ? \"Search\" : \"Explore\")"))
+        XCTAssertTrue(header.contains("Text(isSearchMode ? \"Search\" : \"Curator\")"))
         XCTAssertFalse(header.contains("Text(\"Flow\")"))
         XCTAssertFalse(header.contains("Circle()"))
     }

@@ -662,7 +662,7 @@ struct PopupMenuOverlay: View {
             } else {
                 nativeAction("Report", systemImage: "flag", action: reportCard)
             }
-            nativeAction("Link", systemImage: "link", action: linkCard)
+            nativeAction("Link notes", systemImage: "link", identifier: "link", action: linkCard)
             nativeAction(isOwnCard ? "Edit" : "View", systemImage: isOwnCard ? "square.and.pencil" : "doc.text") {
                 guard let card = cardData else { return }
                 onNavigate(isOwnCard ? .editor(card.id) : .detail(card.id))
@@ -676,7 +676,7 @@ struct PopupMenuOverlay: View {
                 nativeAction("Spark", systemImage: "sparkles", enabled: isSparkEnabled, action: sparkCard)
                 nativeAction("Merge", systemImage: "square.stack.3d.up", action: mergeCard)
                 nativeAction("Share", systemImage: "square.and.arrow.up", action: shareCard)
-                nativeAction("Link", systemImage: "link", action: linkCard)
+                nativeAction("Link notes", systemImage: "link", identifier: "link", action: linkCard)
                 nativeAction("Root", systemImage: "arrow.triangle.branch") {
                     guard let card = cardData else { return }
                     onNavigate(.root(cardID: card.id, type: nil))
@@ -684,7 +684,10 @@ struct PopupMenuOverlay: View {
             }
             if let card = cardData {
                 Section {
-                    nativeAction((ownedState?.isPublic ?? card.isPublic) ? "Private" : "Public", systemImage: (ownedState?.isPublic ?? card.isPublic) ? "lock" : "globe", action: toggleCardVisibility)
+                    let isPublic = ownedState?.isPublic ?? card.isPublic
+                    nativeAction("Visibility…",
+                                 systemImage: isPublic ? "globe" : "lock",
+                                 identifier: isPublic ? "private" : "public", action: toggleCardVisibility)
                     nativeAction((ownedState?.isPinned ?? card.isPinned) ? "Unpin" : "Pin", systemImage: (ownedState?.isPinned ?? card.isPinned) ? "pin.slash" : "pin", action: toggleCardPin)
                 }
             }
@@ -699,7 +702,7 @@ struct PopupMenuOverlay: View {
             nativeAction("Spark", systemImage: "sparkles", enabled: isSparkEnabled, action: sparkCard)
             nativeAction("Merge", systemImage: "square.stack.3d.up", action: mergeCard)
             nativeAction("Share", systemImage: "square.and.arrow.up", action: shareCard)
-            nativeAction("Link", systemImage: "link", action: linkCard)
+            nativeAction("Link notes", systemImage: "link", identifier: "link", action: linkCard)
             nativeAction("Root", systemImage: "arrow.triangle.branch") {
                 guard let card = cardData else { return }
                 onNavigate(.root(cardID: card.id, type: "favourite"))
@@ -711,6 +714,7 @@ struct PopupMenuOverlay: View {
     private func nativeAction(
         _ title: String,
         systemImage: String,
+        identifier: String? = nil,
         role: ButtonRole? = nil,
         enabled: Bool = true,
         action: @escaping () -> Void
@@ -723,7 +727,7 @@ struct PopupMenuOverlay: View {
             Label(title, systemImage: systemImage)
         }
         .disabled(!enabled)
-        .accessibilityIdentifier("popup-menu.item.\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
+        .accessibilityIdentifier("popup-menu.item.\(identifier ?? title.lowercased().replacingOccurrences(of: " ", with: "-"))")
     }
 
     private func mergeCard() {
@@ -772,7 +776,7 @@ struct PopupMenuOverlay: View {
                     }
                 }
                 HStack(spacing: 15) {
-                    MenuButton(icon: "menu_link", text: "Link", color: ChoraiTheme.accent, onTap: {
+                    MenuButton(icon: "menu_link", text: "Link notes", color: ChoraiTheme.accent, identifier: "link", onTap: {
                         isPresented = false
                         LinkPopupManager.shared.show(
                             cardId: cardData?.id,
@@ -819,25 +823,13 @@ struct PopupMenuOverlay: View {
                     })
                 }
                 HStack(spacing: 15) {
-                    if let card = cardData {
-                        if !(ownedState?.isPublic ?? card.isPublic) {
-                            MenuButton(icon: "open", text: "Public", color: ChoraiTheme.accent, onTap: {
-                                toggleCardVisibility()
-                            })
-                        } else {
-                            MenuButton(icon: "menu_private", text: "Private", color: ChoraiTheme.accent, onTap: {
-                                toggleCardVisibility()
-                            })
-                        }
-                    }
-
                     MenuButton(
                         icon: "menu_share",
                         text: "Share",
                         color: ChoraiTheme.accent,
                         onTap: shareCard
                     )
-                    MenuButton(icon: "menu_link", text: "Link", color: ChoraiTheme.accent, onTap: {
+                    MenuButton(icon: "menu_link", text: "Link notes", color: ChoraiTheme.accent, identifier: "link", onTap: {
                         isPresented = false
                         LinkPopupManager.shared.show(
                             cardId: cardData?.id,
@@ -845,20 +837,22 @@ struct PopupMenuOverlay: View {
                             onNavigate: onNavigate
                         )
                     })
-                }
-                HStack(spacing: 15) {
                     if let card = cardData {
                         MenuButton(icon: "menu_root", text: "Root", color: ChoraiTheme.accent, onTap: {
                             isPresented = false
                             onNavigate(.root(cardID: card.id, type: nil))
                         })
-                    } else {
                     }
-
-                    MenuButton(icon: "menu_remove", text: "Remove", color: .red, onTap: {
-                        deleteCard()
-                    })
-
+                }
+                HStack(spacing: 15) {
+                    if let card = cardData {
+                        let isPublic = ownedState?.isPublic ?? card.isPublic
+                        MenuButton(
+                            icon: isPublic ? "open" : "menu_private", text: "Visibility…",
+                            color: ChoraiTheme.accent, identifier: isPublic ? "private" : "public",
+                            onTap: toggleCardVisibility
+                        )
+                    }
                     // Pin/Unpin
                     if let card = cardData {
                         if ownedState?.isPinned ?? card.isPinned {
@@ -871,6 +865,9 @@ struct PopupMenuOverlay: View {
                             })
                         }
                     }
+                    MenuButton(icon: "menu_remove", text: "Remove", color: .red, onTap: {
+                        deleteCard()
+                    })
                 }
             }
         case .grid3x2:
@@ -897,7 +894,7 @@ struct PopupMenuOverlay: View {
                         color: ChoraiTheme.accent,
                         onTap: shareCard
                     )
-                    MenuButton(icon: "menu_link", text: "Link", color: ChoraiTheme.accent, onTap: {
+                    MenuButton(icon: "menu_link", text: "Link notes", color: ChoraiTheme.accent, identifier: "link", onTap: {
                         isPresented = false
                         LinkPopupManager.shared.show(
                             cardId: cardData?.id,
@@ -1006,6 +1003,7 @@ struct MenuButton: View {
     let text: String
     let color: Color
     let isEnabled: Bool
+    let identifier: String
     let onTap: (() -> Void)?
 
     init(
@@ -1013,12 +1011,14 @@ struct MenuButton: View {
         text: String,
         color: Color,
         isEnabled: Bool = true,
+        identifier: String? = nil,
         onTap: (() -> Void)? = nil
     ) {
         self.icon = icon
         self.text = text
         self.color = color
         self.isEnabled = isEnabled
+        self.identifier = identifier ?? text.lowercased().replacingOccurrences(of: " ", with: "-")
         self.onTap = onTap
     }
 
@@ -1028,7 +1028,7 @@ struct MenuButton: View {
             text: text,
             color: color,
             isEnabled: isEnabled,
-            accessibilityIdentifier: "popup-menu.item.\(text.lowercased().replacingOccurrences(of: " ", with: "-"))",
+            accessibilityIdentifier: "popup-menu.item.\(identifier)",
             action: onTap ?? {}
         )
     }

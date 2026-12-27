@@ -68,8 +68,9 @@ case "$part" in
     suite=IsolatedLibraryHandoffTests
     expected=1
     ;;
-  capture)
+  capture-queued|capture)
     export TEST_RUNNER_CHORAI_UI_TEST_CAPTURE_FIXTURE="$dir/inbox.json"
+    export TEST_RUNNER_CHORAI_UI_TEST_CAPTURE_PHASE="$part"
     suite=IsolatedCaptureHandoffTests
     expected=1
     ;;

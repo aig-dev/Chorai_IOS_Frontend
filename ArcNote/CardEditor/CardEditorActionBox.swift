@@ -85,7 +85,7 @@ struct CardEditorNativeMenuButton: UIViewRepresentable {
                 action("Share", icon: "square.and.arrow.up", identifier: CardEditorActionIdentity.share, actions.share)
             ]),
             UIMenu(options: .displayInline, children: [
-                action("Link", icon: "link", identifier: CardEditorActionIdentity.link, actions.link),
+                action("Link notes", icon: "link", identifier: CardEditorActionIdentity.link, actions.link),
                 action("Root", icon: "point.3.connected.trianglepath.dotted", identifier: CardEditorActionIdentity.root, actions.root),
                 action("Background", icon: "photo", identifier: CardEditorActionIdentity.background, actions.background),
                 action(actions.isPinned ? "Unpin" : "Pin", icon: actions.isPinned ? "pin.slash" : "pin", identifier: CardEditorActionIdentity.pin, actions.togglePin)
@@ -264,7 +264,7 @@ struct CardEditorActionBox: View {
                     }
                     ActionBoxTile(
                         icon: .system("link"),
-                        text: "Link",
+                        text: "Link notes",
                         color: ChoraiTheme.accent,
                         isEnabled: isEnabled,
                         accessibilityIdentifier: CardEditorActionIdentity.link

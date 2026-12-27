@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 import AVFAudio
 import Speech
 import CoreFlow
@@ -290,25 +291,59 @@ final class IsolatedCaptureHandoffTests: XCTestCase {
         guard let url = APIEnvironment.normalizedBaseURL(from: fixture.origin),
               url.host == "127.0.0.1", url.port != nil, fixture.account_id == "act_editor_owner",
               APIConfiguration.baseURL == fixture.origin else { return XCTFail("Expected isolated origin") }
+        let phase = ProcessInfo.processInfo.environment["CHORAI_UI_TEST_CAPTURE_PHASE"]
+        guard phase == "capture-queued" || phase == "capture" else { return XCTFail("Missing capture phase") }
         let auth = AuthManager.shared
         auth.invalidateLocalSession()
         defer { auth.invalidateLocalSession() }
+        let local = LocalNotesController.shared
+        // Exercise the ordinary activation observer. A receipt in the extension's App Group
+        // is deliberately not a cloud write until the owner returns to the host application.
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        await local.refreshAccess().value
         _ = try await NetworkManager.firstValue(auth.login(identifier: fixture.phone, password: fixture.password))
         guard auth.canEnterProduct, auth.currentUser?.id == fixture.account_id else {
             return XCTFail("Expected the isolated owner")
         }
-        let local = LocalNotesController.shared
         await local.refreshAccess().value
         let inbox = try XCTUnwrap(SharedCaptureInbox.appGroup())
         let active = try await inbox.current()
         let session = try XCTUnwrap(active)
-        var item = SharedCapture.received(text: "阅读原文", url: "https://example.org/essay?token=remove&chapter=2")
-        item.thought = "周五提案，开场用这段"
-        for _ in 0..<2 {
+        let scope = try XCTUnwrap(auth.currentNoteScope)
+        if phase == "capture-queued" {
+            var item = SharedCapture.received(text: "阅读原文", url: "https://example.org/essay?token=remove&chapter=2")
+            item.thought = "周五提案，开场用这段"
             try await inbox.enqueue(item, for: session)
             await local.refreshAccess().value
-            await local.library.synchronize(forceRetry: true)
+            let queued = try await inbox.pending(actorID: scope.actorID, environment: scope.environmentID)
+            XCTAssertEqual(queued.map(\.id), [item.id])
+            XCTAssertFalse(local.library.notes.contains { $0.localID == item.id.uuidString })
+            // End the temporary client on the server too. Leaving it active could evict
+            // the independent Web session before its next read.
+            _ = try await NetworkManager.firstValue(auth.logoutCurrentSession())
+            await local.refreshAccess().value
+            let signedOut = try await inbox.current()
+            XCTAssertNil(signedOut)
+            return
         }
+
+        let queued = try await inbox.pending(actorID: scope.actorID, environment: scope.environmentID)
+        XCTAssertEqual(queued.count, 1)
+        let item = try XCTUnwrap(queued.first)
+        do {
+            _ = try await inbox.pending(actorID: "act_editor_other", environment: scope.environmentID)
+            XCTFail("Another account could read a capture")
+        } catch SharedCaptureError.sessionChanged {}
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        await local.refreshAccess().value
+        await local.library.synchronize(forceRetry: true)
+        // Replay the same delivery after the local commit and activate a second time.
+        try await inbox.enqueue(item, for: session)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        await local.refreshAccess().value
+        await local.library.synchronize(forceRetry: true)
+        let remaining = try await inbox.pending(actorID: scope.actorID, environment: scope.environmentID)
+        XCTAssertTrue(remaining.isEmpty)
         let deadline = ContinuousClock.now + .seconds(20)
         while local.library.notes.first(where: { $0.localID == item.id.uuidString })?.isSynchronized != true,
               ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(80)) }
@@ -317,8 +352,9 @@ final class IsolatedCaptureHandoffTests: XCTestCase {
         XCTAssertTrue(note.isSynchronized)
         XCTAssertNotNil(note.serverAssetID)
         XCTAssertEqual(note.body.content, item.plainText)
-        try await sendOfflineVoiceDraft(scope: XCTUnwrap(auth.currentNoteScope))
-        auth.invalidateLocalSession()
+        XCTAssertEqual(local.library.notes.filter { $0.localID == item.id.uuidString }.count, 1)
+        try await sendOfflineVoiceDraft(scope: scope)
+        _ = try await NetworkManager.firstValue(auth.logoutCurrentSession())
         await local.refreshAccess().value
         let cleared = try await inbox.current()
         XCTAssertNil(cleared)
