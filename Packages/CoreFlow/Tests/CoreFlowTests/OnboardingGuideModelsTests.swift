@@ -80,20 +80,46 @@ final class OnboardingGuideModelsTests: XCTestCase {
         )
     }
 
-    func testSparkContinuationDoesNotStartAnotherRootWhenResumeIsMissing() {
-        XCTAssertNil(
-            OnboardingSparkContinuationPolicy.requestedRootSourceAssetID(
-                onboardingState: "product_spark_results",
-                proposedCardID: "ast_new_flow_card",
-                resumeRootSourceAssetID: nil
-            )
-        )
+    func testSparkContinuationAllowsExplicitNewSourceWhenResumeIsMissing() {
+        for state in ["product_spark_results", "product_save_material", "spark_again", "spark_save_result",
+                      "spark_history_node", "spark_exit_home"] {
+            XCTAssertEqual(OnboardingSparkContinuationPolicy.requestedRootSourceAssetID(
+                onboardingState: state, proposedCardID: "ast_new_flow_card", resumeRootSourceAssetID: nil
+            ), "ast_new_flow_card")
+            XCTAssertEqual(OnboardingSparkContinuationPolicy.requestedRootSourceAssetID(
+                onboardingState: state, proposedCardID: "ast_new_flow_card", resumeRootSourceAssetID: "ast_previous"
+            ), "ast_previous")
+            XCTAssertNil(OnboardingSparkContinuationPolicy.requestedRootSourceAssetID(
+                onboardingState: state, proposedCardID: "  ", resumeRootSourceAssetID: nil
+            ))
+        }
         XCTAssertFalse(
             OnboardingSparkContinuationPolicy.shouldShowResumeTip(
                 onboardingState: "product_save_material",
                 resumeRootSourceAssetID: nil
             )
         )
+    }
+
+    func testGoV2CompleteOnMetadataAcceptsSingleAndMultipleEvents() throws {
+        for raw in [#""explore.card_reacted""#, #"["explore.card_reacted","explore.card_saved"]"#] {
+            let data = Data(#"{"speaker":"chora","input_mode":"choice","text":"Explore","meta":{"complete_on":\#(raw)}} "#.utf8)
+            let scene = try JSONDecoder().decode(OnboardingGuideScene.self, from: data)
+            XCTAssertTrue(scene.acceptsActivation("explore.card_liked"))
+            XCTAssertTrue(scene.acceptsActivation("explore.card_dismissed"))
+            XCTAssertFalse(scene.acceptsActivation("spark.started"))
+        }
+    }
+
+    func testV2RoutesOpenTheScreenThatOwnsTheAction() {
+        for state in ["explore_card_intro", "explore_react", "explore_save", "explore_view_toggle", "spark_start",
+                      "spark_again", "spark_save_result", "spark_history_node", "spark_exit_home"] {
+            XCTAssertEqual(OnboardingGuidePrimaryTabDestination.forState(state), .flow)
+        }
+        for state in ["library_memory", "library_create_note", "editor_save", "editor_atmosphere",
+                      "library_card_menu", "merge_start", "merge_select_card", "merge_submit"] {
+            XCTAssertEqual(OnboardingGuidePrimaryTabDestination.forState(state), .library)
+        }
     }
 
     func testSparkContinuationStartsProposedRootBeforeResultsExist() {
@@ -254,6 +280,10 @@ final class OnboardingGuideModelsTests: XCTestCase {
 
     func testInputsEncodeExactGoContract() throws {
         let encoder = JSONEncoder()
+        let skip = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: encoder.encode(OnboardingGuideInput.skip)) as? [String: String]
+        )
+        XCTAssertEqual(skip, ["input_type": "skip"])
         let text = try XCTUnwrap(
             JSONSerialization.jsonObject(
                 with: encoder.encode(OnboardingGuideInput.text("Keep me"))

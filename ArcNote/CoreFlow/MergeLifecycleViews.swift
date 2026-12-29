@@ -617,6 +617,11 @@ private struct MergeLifecycleView: View {
             }
             Button("Keep Merging", role: .cancel) {}
         }
+        .onAppear {
+            if !isArtifactPresentation, case .selection = store.phase {
+                onboardingStore?.activate("merge.opened")
+            }
+        }
         .onChange(of: searchText) { query in
             dismissMergeTipIfVisible()
             candidates.scheduleSearch(query)
@@ -802,7 +807,11 @@ private struct MergeLifecycleView: View {
                                 isSelected: store.selectedSources.contains { $0.assetID == card.id },
                                 onToggleSelection: {
                                     dismissMergeTipIfVisible()
+                                    let previousCount = store.selectedSources.count
                                     store.toggleSelection(card.coreMergeSource)
+                                    if store.selectedSources.count > previousCount {
+                                        onboardingStore?.activate("merge.card_selected")
+                                    }
                                 }
                             )
                             .accessibilityHint(

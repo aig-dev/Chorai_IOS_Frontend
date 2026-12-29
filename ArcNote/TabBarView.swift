@@ -67,8 +67,7 @@ struct TabBarView: View {
         guard onboardingStore.phase == .active,
               let actorID = authManager.currentUser?.id,
               let session = onboardingStore.session,
-              session.flowVersion
-                == OnboardingGuideStore.canonicalFlowVersion else {
+              OnboardingGuideStore.supports(session.flowVersion) else {
             return nil
         }
         return onboardingSparkResumePersistence.metadata(
@@ -82,8 +81,7 @@ struct TabBarView: View {
               let actorID = authManager.currentUser?.id,
               onboardingStore.phase == .active,
               let session = onboardingStore.session,
-              session.flowVersion
-                == OnboardingGuideStore.canonicalFlowVersion else {
+              OnboardingGuideStore.supports(session.flowVersion) else {
             contextualTipStore.reset()
             return
         }
@@ -182,6 +180,7 @@ struct TabBarView: View {
             return
         }
         DispatchQueue.main.async {
+            guard onboardingStore.contextualTipState == state else { return }
             if directive.clearsNavigationPath {
                 clearTabNavigationPaths()
             }
@@ -333,7 +332,7 @@ struct TabBarView: View {
             return
         }
 
-        if onboardingState == "product_spark_intro",
+        if OnboardingSparkContinuationPolicy.shouldRememberRoot(for: onboardingState),
            existingResumeRoot == nil,
            let actorID = authManager.currentUser?.id,
            let session = onboardingStore.session {
@@ -352,15 +351,10 @@ struct TabBarView: View {
 
     private func pruneSparkResumeMetadataIfNeeded(for state: String?) {
         guard let state,
-              ![
-                "product_spark_intro",
-                "product_spark_results",
-                "product_save_material",
-              ].contains(state),
+              !OnboardingSparkContinuationPolicy.shouldRememberRoot(for: state),
               let actorID = authManager.currentUser?.id,
               let session = onboardingStore.session,
-              session.flowVersion
-                == OnboardingGuideStore.canonicalFlowVersion else {
+              OnboardingGuideStore.supports(session.flowVersion) else {
             return
         }
         onboardingSparkResumePersistence.remove(
@@ -406,7 +400,8 @@ struct TabBarView: View {
     }
 
     private var isOnboardingLibrarySurfaceActive: Bool {
-        onboardingStore.contextualTipState == "product_library_intro"
+        (onboardingStore.contextualTipState == "product_library_intro"
+            || onboardingStore.contextualTipState == "library_memory")
             && coordinator.selectedTab == .library
             && !isLibraryCovered
     }
@@ -485,11 +480,17 @@ struct TabBarView: View {
                 switch route {
                 case .spark(let cardId):
                     if let actorID = AuthManager.shared.currentUser?.id {
+                        let sessionID = onboardingStore.session?.sessionID
+                        let resume = onboardingSparkResumePersistence
                         SparkContinuationView(
                             cardID: cardId,
                             actorID: actorID,
                             onboardingStore: onboardingStore,
-                            contextualTipStore: contextualTipStore
+                            contextualTipStore: contextualTipStore,
+                            onUnavailableRoot: {
+                                guard let sessionID else { return }
+                                resume.removeIfMatching(actorID: actorID, sessionID: sessionID, rootSourceAssetID: cardId)
+                            }
                         )
                         .toolbar(.hidden, for: .tabBar)
                     } else {
@@ -723,6 +724,26 @@ struct TabBarView: View {
             
         }
         .tint(ChoraiTheme.accent)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if allowsCommunityTabs, onboardingStore.phase == .active, let session = onboardingStore.session {
+                ActiveGuideBanner(
+                    guide: onboardingStore,
+                    session: session,
+                    hasSparkRoot: sparkResumeRootSourceAssetID != nil,
+                    returnToLibrary: {
+                        clearTabNavigationPaths()
+                        coordinator.selectedTab = .library
+                        onboardingStore.activate("spark.exit_home")
+                    }
+                )
+                .id(session.sessionID)
+            } else if allowsCommunityTabs, onboardingStore.phase == .unavailable {
+                Button("Guide unavailable · Retry", action: onboardingStore.retryPendingEvidence)
+                    .font(.footnote)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("onboarding.retry")
+            }
+        }
         .overlay(alignment: .top) {
             ZStack(alignment: .top) {
                 #if DEBUG
@@ -863,7 +884,136 @@ struct TabBarView: View {
 
 
 
-// 帖子卡片组件
+@MainActor
+private struct ActiveGuideBanner: View {
+    @ObservedObject var guide: OnboardingGuideStore
+    let session: OnboardingGuideSession
+    let hasSparkRoot: Bool
+    let returnToLibrary: () -> Void
+    @State private var expanded = false
+
+    private var prompt: String {
+        if guide.lastError == .rejected {
+            if session.state == "build_ignite" {
+                return "Couldn’t finish the guide. Retry or skip the guide."
+            }
+            return session.state == "elicit_signal"
+                ? "This note is saved. Try another note or skip the guide."
+                : "This step didn’t go through. Try the action again or skip the guide."
+        }
+        if ["chat_attach", "chat_send"].contains(session.state) {
+            return "Continue this step on the web, or skip the guide here."
+        }
+        if session.state == "spark_exit_home" { return "Return to Library to continue." }
+        if OnboardingSparkContinuationPolicy.shouldRememberRoot(for: session.state), !hasSparkRoot,
+           session.state != "product_explore_card", session.state != "spark_start", session.state != "product_spark_intro" {
+            return "No saved Spark here. Tap Spark on an Explore card to start a new chain."
+        }
+        if session.state == "editor_atmosphere" || session.state == "editor_atmosphere_select" {
+            return "Open a new note in Library and choose an atmosphere in the editor."
+        }
+        if session.state == "spark_history_node" {
+            return "Tap an earlier Spark in the chain. If there’s only one, tap Continue Spark first."
+        }
+        if session.state == "editor_content" { return "Write a note in Library, then tap Continue." }
+        if session.state == "editor_save" { return "Create a note in Library and save it to continue." }
+        if session.state == "merge_select_card" {
+            return "Open Merge from a Library card’s menu, then select one more card."
+        }
+        if session.state == "merge_submit" {
+            return "Open Merge from a Library card’s menu, choose another card and tap Merge."
+        }
+        return session.flowVersion == 2 ? session.scene.text : "Chora guide"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 12) {
+                Button { expanded.toggle() } label: {
+                    Text(prompt)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(expanded ? 7 : 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(ChoraiTheme.ink)
+                }
+                .accessibilityHint("Expand or collapse guide")
+                if guide.isSending { ProgressView().controlSize(.small) }
+                Button("Skip guide", action: guide.skip)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("onboarding.skip")
+            }
+            if guide.canRetryGuideRequest,
+               session.flowVersion == 2 || session.state == "build_ignite" {
+                Button(session.state == "build_ignite" ? "Retry finishing" : "Connection paused · Retry",
+                       action: guide.retryPendingEvidence)
+                    .accessibilityIdentifier("onboarding.retry")
+            }
+            if session.flowVersion == 2 {
+                if session.state == "opening_domains" {
+                    GuideInterests(guide: guide)
+                } else if session.state == "spark_exit_home" {
+                    Button("Return to Library", action: returnToLibrary)
+                        .disabled(guide.isSending)
+                } else if !session.scene.choices.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(session.scene.choices, id: \.id) { choice in
+                                Button(choice.label) { guide.choose(choice.id) }
+                                    .buttonStyle(.bordered)
+                                    .disabled(guide.isSending)
+                                    .accessibilityIdentifier("onboarding.choice.\(choice.id)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+        .background(.regularMaterial)
+        .onChange(of: session.state) { _ in expanded = false }
+    }
+}
+
+private struct GuideInterests: View {
+    @ObservedObject var guide: OnboardingGuideStore
+    @State private var saved: [String] = []
+    @State private var showingSelection = false
+    @State private var selectionRevision = 0
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            if !saved.isEmpty {
+                Button("Use \(saved.prefix(3).joined(separator: ", "))") { guide.submitInterests(saved) }
+            }
+            HStack(spacing: 20) {
+                Button("Choose interests") { showingSelection = true }
+                Button("Skip interests") { guide.submitInterests([]) }
+                    .accessibilityIdentifier("onboarding.interests.skip")
+            }
+            .frame(minHeight: 44)
+        }
+        .disabled(guide.isSending)
+        .task {
+            let revision = selectionRevision
+            guard !guide.isSending,
+                  let values = try? await NetworkCoreInterestSelectionService().fetchSelection(),
+                  !Task.isCancelled, !showingSelection, selectionRevision == revision else { return }
+            saved = values
+        }
+        .sheet(isPresented: $showingSelection) {
+            NavigationStack {
+                ChooseInterestsView(onSelection: { domains in
+                    selectionRevision += 1
+                    if !domains.isEmpty { saved = domains }
+                    guide.submitInterests(domains)
+                }, onComplete: { showingSelection = false })
+            }
+        }
+    }
+}
+
 @MainActor
 private struct TabBarMergePortalPreview: View {
     @StateObject private var anchorStore = MergeTaskRailAnchorStore()

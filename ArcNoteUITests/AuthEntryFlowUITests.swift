@@ -167,6 +167,57 @@ final class AuthEntryFlowUITests: XCTestCase {
         capture("auth-signup-verification-recovery", in: app)
     }
 
+    func testSignupExplainsMissingUppercaseBeforeConfirmation() {
+        let app = launch()
+        openSignup(app)
+        type("reader@example.invalid", into: app.textFields["signup.email"])
+        let next = app.buttons["signup.continue"]
+        next.tap()
+        enterCodeAndUsername(app)
+        typeSignupPassword("abc12345", fieldID: "signup.password", in: app)
+        XCTAssertFalse(next.isEnabled)
+        XCTAssertTrue(app.staticTexts["Add an uppercase letter (A–Z)."].waitForExistence(timeout: 5))
+        typeSignupPassword("Abc12345", replacing: "abc12345", fieldID: "signup.password", in: app)
+        XCTAssertTrue(next.isEnabled)
+        next.tap()
+        XCTAssertTrue(app.secureTextFields["signup.confirm-password"].waitForExistence(timeout: 5))
+    }
+
+    func testSignupCanCorrectUsernameAndAccessCodeWithoutReenteringEmailCodeOrPassword() {
+        let app = launch()
+        openSignup(app, accessCode: "UI-TEST-EXPIRED")
+        type("reader@example.invalid", into: app.textFields["signup.email"])
+        let next = app.buttons["signup.continue"]
+        next.tap()
+        type("123456", into: app.textFields["signup.code"])
+        next.tap()
+        let username = app.textFields["signup.username"]
+        type("TakenUser", into: username)
+        next.tap()
+        typeSignupPassword(password, fieldID: "signup.password", in: app)
+        next.tap()
+        typeSignupPassword(password, fieldID: "signup.confirm-password", in: app)
+        let create = app.buttons["signup.create-account"]
+        create.tap()
+        let edit = app.buttons["signup.recover-username"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        replace("TakenUser", with: "TrailReader", in: username)
+        next.tap()
+        XCTAssertTrue(app.secureTextFields["signup.password"].waitForExistence(timeout: 5))
+        next.tap()
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        create.tap()
+        let changeAccess = app.buttons["signup.recover-access"]
+        XCTAssertTrue(changeAccess.waitForExistence(timeout: 5))
+        changeAccess.tap()
+        replace("UI-TEST-EXPIRED", with: "UI-TEST-BETA", in: app.textFields["private-beta.code"])
+        app.buttons["private-beta.continue"].tap()
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        create.tap()
+        XCTAssertTrue(app.buttons["interests.skip"].waitForExistence(timeout: 5))
+    }
+
     func testSignInValidationAndOfflineCompletion() {
         let app = launch()
         tapWelcomeLogin(app)
@@ -382,7 +433,7 @@ final class AuthEntryFlowUITests: XCTestCase {
         login.tap()
     }
 
-    private func openSignup(_ app: XCUIApplication, requiresCode: Bool = true) {
+    private func openSignup(_ app: XCUIApplication, requiresCode: Bool = true, accessCode: String = "UI-TEST-BETA") {
         let next = app.buttons["welcome.next"]
         XCTAssertTrue(next.waitForExistence(timeout: 10))
         next.tap()
@@ -392,11 +443,11 @@ final class AuthEntryFlowUITests: XCTestCase {
         let join = app.buttons["welcome.join-private-beta"]
         XCTAssertTrue(join.waitForExistence(timeout: 5))
         join.tap()
-        if requiresCode { enterPrivateBetaCode(app) }
+        if requiresCode { enterPrivateBetaCode(app, accessCode: accessCode) }
     }
 
-    private func enterPrivateBetaCode(_ app: XCUIApplication) {
-        type("UI-TEST-BETA", into: app.textFields["private-beta.code"])
+    private func enterPrivateBetaCode(_ app: XCUIApplication, accessCode: String = "UI-TEST-BETA") {
+        type(accessCode, into: app.textFields["private-beta.code"])
         app.buttons["private-beta.continue"].tap()
         XCTAssertTrue(app.textFields["signup.email"].waitForExistence(timeout: 5))
     }

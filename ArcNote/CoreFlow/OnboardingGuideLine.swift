@@ -67,7 +67,7 @@ struct OnboardingGuideLine: View {
                     }
                 }
 
-                if store.lastError != nil {
+                if store.lastError != nil && store.lastError != .rejected {
                     Button(action: store.retryPendingEvidence) {
                         Text("Connection paused · Retry")
                     }
@@ -93,7 +93,8 @@ struct OnboardingGuideLine: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("onboarding.guide")
             .transition(.move(edge: .top).combined(with: .opacity))
-        } else if store.lastError != nil,
+        } else if store.canRetryGuideRequest,
+                  store.session?.flowVersion == 1, store.phase == .active,
                   let state = store.session?.state,
                   allowedStates?.contains(state) != false {
             Button(action: store.retryPendingEvidence) {
@@ -101,7 +102,7 @@ struct OnboardingGuideLine: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 13, weight: .semibold))
 
-                    Text("Connection paused")
+                    Text(state == "build_ignite" ? "Couldn’t finish the guide" : "Connection paused")
                         .font(.system(
                             size: 13,
                             weight: .medium,

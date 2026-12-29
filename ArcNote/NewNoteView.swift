@@ -40,6 +40,8 @@ private struct CardEditorLinkEdge: Hashable {
 
 struct NewNoteView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.cardNavigationOnboardingStore) private var onboardingStore
+    @State private var atmosphere: Color?
 
     let cardId: String
     let onCreated: (String, String) -> Void
@@ -100,6 +102,19 @@ struct NewNoteView: View {
                     onFinishCreation: onFinishCreation
                 )
                 .id(seed.id)
+                .overlay {
+                    if let atmosphere {
+                        LinearGradient(colors: [atmosphere.opacity(0.18), atmosphere.opacity(0.05)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if let onboardingStore {
+                        EditorAtmospherePreview(guide: onboardingStore, tint: $atmosphere)
+                    }
+                }
             } else {
                 CardEditorLoadingView(
                     isLoading: isLoading,
@@ -170,6 +185,50 @@ private final class CardEditorNativeActionRouter: ObservableObject {
 
     func selectLink(_ item: LinkItem) {
         onSelectedLink(item)
+    }
+}
+
+// A local preview. It never overwrites a note's synced atmosphere or background.
+@MainActor
+private struct EditorAtmospherePreview: View {
+    @ObservedObject var guide: OnboardingGuideStore
+    @Binding var tint: Color?
+    @State private var expanded = false
+
+    var body: some View {
+        if guide.contextualTipState == "editor_atmosphere" || guide.contextualTipState == "editor_atmosphere_select" {
+            HStack {
+                if expanded || guide.contextualTipState == "editor_atmosphere_select" {
+                    Text("Preview")
+                    Button("Dusk") { select(.indigo) }
+                    Button("Warm lamp") { select(.orange) }
+                    Button("None") { select(nil) }
+                } else {
+                    Button("Preview atmosphere") {
+                        expanded = true
+                        guide.activate("editor.atmosphere_opened")
+                    }
+                    .accessibilityIdentifier("onboarding.atmosphere.open")
+                }
+            }
+            .buttonStyle(.bordered)
+            .font(.footnote)
+            .frame(minHeight: 44)
+            .disabled(guide.isSending)
+            .onChange(of: guide.lastError) { error in
+                if error != nil { expanded = false }
+            }
+        } else if tint != nil {
+            Button("End atmosphere preview") { tint = nil }
+                .font(.footnote)
+                .frame(minHeight: 44)
+        }
+    }
+
+    private func select(_ color: Color?) {
+        tint = color
+        expanded = false
+        guide.activate("editor.atmosphere_selected")
     }
 }
 

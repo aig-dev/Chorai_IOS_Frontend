@@ -156,6 +156,7 @@ struct PrivateBetaEntryView: View {
     private let preflighter: any AccessCodePreflighting
     private let codeStore: any CodeStoring
     private let onBack: (() -> Void)?
+    private let onVerified: (() -> Void)?
     private let returnsToSignIn: Bool
 
     @State private var code = ""
@@ -172,11 +173,13 @@ struct PrivateBetaEntryView: View {
         preflighter: any AccessCodePreflighting = NetworkAccess.shared,
         codeStore: any CodeStoring = KeychainStore.shared,
         onBack: (() -> Void)? = nil,
-        returnsToSignIn: Bool = false
+        returnsToSignIn: Bool = false,
+        onVerified: (() -> Void)? = nil
     ) {
         self.preflighter = preflighter
         self.codeStore = codeStore
         self.onBack = onBack
+        self.onVerified = onVerified
         self.returnsToSignIn = returnsToSignIn
     }
 
@@ -257,7 +260,9 @@ struct PrivateBetaEntryView: View {
             }
             ToolbarItem(placement: .navigationBarTrailing) {
                 Group {
-                    if returnsToSignIn {
+                    if onVerified != nil {
+                        EmptyView()
+                    } else if returnsToSignIn {
                         Button("Log In", action: cancelAndGoBack)
                     } else {
                         NavigationLink("Log In", destination: SignInView())
@@ -321,7 +326,11 @@ struct PrivateBetaEntryView: View {
                 }
                 codeFocused = false
                 codeStore.save(candidate)
-                showSignUp = true
+                if let onVerified {
+                    onVerified()
+                } else {
+                    showSignUp = true
+                }
             } catch {
                 guard !Task.isCancelled, requestID == id else { return }
                 finishCheck()
@@ -355,12 +364,9 @@ struct PrivateBetaEntryView: View {
             validationMessage =
                 "This Product Access Code is invalid or no longer available."
         case .rateLimited(let retryAfterSeconds):
-            if let retryAfterSeconds {
-                validationMessage =
-                    "Too many checks. Try again in \(retryAfterSeconds) seconds."
-            } else {
-                validationMessage = "Too many checks. Try again shortly."
-            }
+            validationMessage = AuthenticationErrorPresentation.accessRateLimitMessage(
+                retryAfterSeconds: retryAfterSeconds
+            )
         case .temporarilyUnavailable:
             validationMessage =
                 "Code verification is temporarily unavailable. Try again."

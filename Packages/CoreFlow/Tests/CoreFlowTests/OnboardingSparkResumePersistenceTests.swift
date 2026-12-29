@@ -58,6 +58,24 @@ final class OnboardingSparkResumePersistenceTests: XCTestCase {
         )
     }
 
+    func testPersistedRootWithAnUnusableIdentifierIsNotAllowedToMaskANewCard() {
+        let store = UserDefaultsOnboardingSparkResumeStore(defaults: defaults)
+        for root in ["../old", "old?expired", "old/card", "bad value", "new#id"] {
+            store.save(.init(actorID: "act", sessionID: "session", rootSourceAssetID: root))
+            XCTAssertNil(store.metadata(actorID: "act", sessionID: "session"))
+        }
+    }
+
+    func testOldRootFailureCannotRemoveTheReplacementRoot() {
+        let store = UserDefaultsOnboardingSparkResumeStore(defaults: defaults)
+        let current = OnboardingSparkResumeMetadata(actorID: "act", sessionID: "session", rootSourceAssetID: "new")
+        store.save(current)
+        store.removeIfMatching(actorID: "act", sessionID: "session", rootSourceAssetID: "old")
+        XCTAssertEqual(store.metadata(actorID: "act", sessionID: "session"), current)
+        store.removeIfMatching(actorID: "act", sessionID: "session", rootSourceAssetID: "new")
+        XCTAssertNil(store.metadata(actorID: "act", sessionID: "session"))
+    }
+
     func testInvalidMetadataIsPruned() {
         let keyPrefix = "onboarding.spark.test"
         let store = UserDefaultsOnboardingSparkResumeStore(

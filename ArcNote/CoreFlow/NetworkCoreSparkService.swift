@@ -69,7 +69,8 @@ struct NetworkCoreSparkService: @MainActor CoreSparkServing {
             admission: isCurrentSession
         )
         .mapError { error -> CoreSparkError in
-            if case .api(403, let code, _, nil) = error, code == APIErrorPayload.sparkProcessingStoppedCode {
+            if case .api(403, let code, _, let details) = error,
+               details.sparkOutcome == nil, code == APIErrorPayload.sparkProcessingStoppedCode {
                 return .processingStopped
             }
             return Self.mapNetworkError(error)
@@ -393,8 +394,8 @@ struct NetworkCoreSparkService: @MainActor CoreSparkServing {
 
     nonisolated private static func mapNetworkError(_ error: NetworkError) -> CoreSparkError {
         switch error {
-        case .api(let statusCode, let code, let message, let outcome):
-            if [409, 503].contains(statusCode), let outcome { return .executionOutcome(outcome) }
+        case .api(let statusCode, let code, let message, let details):
+            if [409, 503].contains(statusCode), let outcome = details.sparkOutcome { return .executionOutcome(outcome) }
 #if DEBUG
             if let message {
                 print("Spark API error [\(code ?? "UNKNOWN")]: \(message)")
@@ -410,7 +411,7 @@ struct NetworkCoreSparkService: @MainActor CoreSparkServing {
             if normalizedCode == "FORBIDDEN" || statusCode == 403 {
                 return .forbidden
             }
-            if normalizedCode == "NOT_FOUND" || normalizedCode == "RESOURCE_NOT_FOUND" || statusCode == 404 {
+            if normalizedCode == "NOT_FOUND" || normalizedCode == "RESOURCE_NOT_FOUND" || [404, 410].contains(statusCode) {
                 return .notFound
             }
             if statusCode == 400, message?.lowercased().contains("max chain depth") == true {
@@ -421,6 +422,8 @@ struct NetworkCoreSparkService: @MainActor CoreSparkServing {
             }
             return .server
         case .serverError(let statusCode, let message):
+            if statusCode == 403 { return .forbidden }
+            if [404, 410].contains(statusCode) { return .notFound }
             if statusCode == 400, message?.lowercased().contains("max chain depth") == true {
                 return .maximumDepth
             }

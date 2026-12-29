@@ -5,6 +5,20 @@ import XCTest
 
 @MainActor
 final class SparkSessionStoreLifecycleTests: XCTestCase {
+    func testOnlyAPermanentlyUnavailableRootLetsTheGuideForgetIt() async {
+        for error in [CoreSparkError.notFound, .forbidden, .offline, .unauthorized, .decoding] {
+            let harness = makeHarness()
+            let cardSubject = harness.service.enqueueCard()
+            var forgotten = false
+            harness.store.onUnavailableRoot = { forgotten = true }
+            harness.store.start()
+            cardSubject.send(completion: .failure(error))
+            await settle()
+            XCTAssertEqual(forgotten, error == .notFound || error == .forbidden)
+            XCTAssertTrue(harness.service.triggerCalls.isEmpty)
+        }
+    }
+
     func testRootTriggerPersistsCanonicalNodeAndAllBuckets() async {
         let harness = makeHarness()
         let cardSubject = harness.service.enqueueCard()

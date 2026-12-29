@@ -28,10 +28,12 @@ final class AuthManager: ObservableObject {
     @Published private(set) var sessionPhase: AuthSessionPhase = .signedOut
     @Published private(set) var accessState: AccessState?
     @Published private(set) var needsInterestSelection = false
+    private var registrationInterests: InterestSelectionStore?
     @Published private(set) var offlineNoteAccess = NoteOfflineAccess()
     let backgroundGeneration = NoteBackgroundGeneration()
     private(set) var sessionGeneration: UInt64 = 0 {
         didSet {
+            registrationInterests = nil
             backgroundGeneration.replace(with: sessionGeneration)
             NotificationCenter.default.post(name: .cardReadSessionDidChange, object: nil)
         }
@@ -143,7 +145,8 @@ final class AuthManager: ObservableObject {
         let userData = authResponse.data
         let actorID = userData.user.id
         let pendingActorID = userDefaults.string(forKey: Self.pendingInterestsActorKey)
-        if userData.isNewUser == true || pendingActorID == actorID {
+        if userData.user.interestSelectionCompleted != true,
+           userData.isNewUser == true || pendingActorID == actorID {
             userDefaults.set(actorID, forKey: Self.pendingInterestsActorKey)
             needsInterestSelection = true
         } else {
@@ -167,7 +170,17 @@ final class AuthManager: ObservableObject {
 
     }
     
+    // Foreground token verification temporarily unmounts the picker. Keep its
+    // in-memory draft and any explicit retry tied to this login only.
+    func registrationInterestStore() -> InterestSelectionStore {
+        if let registrationInterests { return registrationInterests }
+        let store = InterestSelectionStore(service: NetworkCoreInterestSelectionService())
+        registrationInterests = store
+        return store
+    }
+
     func completeInterestSelection() {
+        registrationInterests = nil
         userDefaults.removeObject(forKey: Self.pendingInterestsActorKey)
         needsInterestSelection = false
     }
@@ -305,9 +318,9 @@ final class AuthManager: ObservableObject {
                 self.sessionVerification = nil
                 guard case .failure(let error) = completion else { return }
                 switch error {
-                case .unauthorized, .api(statusCode: 401, code: _, message: _, sparkOutcome: _):
+                case .unauthorized, .api(statusCode: 401, code: _, message: _, details: _):
                     self.markSessionNeedsLogin()
-                case .forbidden, .api(statusCode: 403, code: _, message: _, sparkOutcome: _):
+                case .forbidden, .api(statusCode: 403, code: _, message: _, details: _):
                     self.markAccountRestricted()
                 default:
                     self.accessState = nil
@@ -324,6 +337,12 @@ final class AuthManager: ObservableObject {
                     return
                 }
                 self.currentUser = data.user
+                // A cold restore can follow a successful save on the web. Keep
+                // any live local draft intact during foreground verification.
+                if self.needsInterestSelection,
+                   self.registrationInterests == nil, data.user.interestSelectionCompleted == true {
+                    self.completeInterestSelection()
+                }
                 self.persistUserProjection(data.user)
                 self.verifiedToken = token
                 self.applyAccess(data.productAccess)

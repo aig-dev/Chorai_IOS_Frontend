@@ -31,17 +31,27 @@ public struct SparkExecutionOutcome: Codable, Equatable, Sendable {
     }
 }
 
+public enum RegistrationField: String, Decodable, Sendable {
+    case username, email, password
+    case accessCode = "access_code"
+    case verificationCode = "verification_code"
+    case referralCode = "referral_code"
+}
+
 public struct APIErrorPayload: Equatable, Sendable {
     public static let sparkProcessingStoppedCode = "SPARK_PROCESSING_STOPPED"
 
     public let code: String?
     public let message: String?
     public let sparkOutcome: SparkExecutionOutcome?
+    public let field: RegistrationField?
 
-    public init(code: String?, message: String?, sparkOutcome: SparkExecutionOutcome? = nil) {
+    public init(code: String?, message: String?, sparkOutcome: SparkExecutionOutcome? = nil,
+                field: RegistrationField? = nil) {
         self.code = code
         self.message = message
         self.sparkOutcome = sparkOutcome
+        self.field = field
     }
 
     public static func decode(
@@ -77,7 +87,8 @@ public struct APIErrorPayload: Equatable, Sendable {
         guard isHTTPFailure || isErrorEnvelope else {
             return nil
         }
-        return APIErrorPayload(code: code, message: message, sparkOutcome: envelope.error?.sparkOutcome)
+        return APIErrorPayload(code: code, message: message, sparkOutcome: envelope.error?.sparkOutcome,
+                               field: envelope.field)
     }
 
     private static func firstNonEmpty(_ values: String?...) -> String? {
@@ -93,6 +104,7 @@ private struct APIErrorEnvelope: Decodable {
     let code: String?
     let errorCode: String?
     let message: String?
+    let field: RegistrationField?
 
     enum CodingKeys: String, CodingKey {
         case success
@@ -100,6 +112,7 @@ private struct APIErrorEnvelope: Decodable {
         case code
         case errorCode = "error_code"
         case message
+        case field
     }
 
     init(from decoder: Decoder) throws {
@@ -109,6 +122,7 @@ private struct APIErrorEnvelope: Decodable {
         code = try? container.decode(String.self, forKey: .code)
         errorCode = try? container.decode(String.self, forKey: .errorCode)
         message = try? container.decode(String.self, forKey: .message)
+        field = try? container.decode(RegistrationField.self, forKey: .field)
     }
 }
 
@@ -136,11 +150,95 @@ private struct APIErrorBody: Decodable {
     }
 }
 
+/// Recovery for the email signup form. Never display raw API messages or apply
+/// email verification recovery to a Google or Apple credential exchange.
+public struct RegistrationFeedback: Equatable, Sendable {
+    public let message: String
+    public let field: RegistrationField?
+
+    public init(status: Int, code: String?, field: RegistrationField? = nil,
+                retryAfterSeconds: Int? = nil, sendingCode: Bool = false) {
+        let normalized = code?.uppercased()
+        let fallback = sendingCode
+            ? AuthenticationErrorPresentation.verificationCodeMessage(statusCode: status, errorCode: code)
+            : AuthenticationErrorPresentation.registrationMessage(statusCode: status, errorCode: code)
+        if status == 429 || normalized == "RATE_LIMIT_EXCEEDED" {
+            self.field = nil
+            if let delay = AuthenticationErrorPresentation.retryDelay(retryAfterSeconds) {
+                let reason = sendingCode ? "Too many email code requests." : "Too many signup attempts."
+                message = "\(reason) \(delay)"
+            } else {
+                message = fallback
+            }
+            return
+        }
+        guard !sendingCode, normalized != "ACCOUNT_DELETION_PENDING", (400...499).contains(status) else {
+            self.field = nil
+            message = fallback
+            return
+        }
+        let target: RegistrationField?
+        if normalized == "PRODUCT_ACCESS_REQUIRED" {
+            target = .accessCode
+        } else if normalized == "INVALID_VERIFICATION_CODE" {
+            target = .verificationCode
+        } else if let field {
+            target = field
+        } else if status == 409 || normalized == "CONFLICT" {
+            target = .username
+        } else if status == 422 {
+            target = .verificationCode
+        } else {
+            target = nil
+        }
+        self.field = target
+        switch target {
+        case .username:
+            if status == 409, field == .username {
+                message = "This username is taken. Choose another and try the same email code before it expires."
+            } else if status == 409 {
+                message = "Username or email is already in use. Try another username or sign in if you have an account."
+            } else {
+                message = "Choose a username with 2 to 50 characters."
+            }
+        case .email:
+            message = status == 409
+                ? "This email is already in use. Sign in or use another email and request a new code."
+                : "Check your email address and request a new code."
+        case .accessCode:
+            message = "Check your Product Access Code. You can retry with the same email code until it expires."
+        case .verificationCode:
+            message = "The email code is incorrect or expired. Request a new code and try again."
+        case .password:
+            message = RegistrationDraft.passwordRequirements
+        case .referralCode:
+            message = "The referral code is invalid. Check your invitation and try again."
+        case nil:
+            message = fallback
+        }
+    }
+}
+
 public enum AuthenticationErrorPresentation {
+    fileprivate static func retryDelay(_ seconds: Int?) -> String? {
+        guard let seconds, seconds > 0 else { return nil }
+        return "Try again in \(seconds) \(seconds == 1 ? "second" : "seconds")."
+    }
+
+    public static func accessRateLimitMessage(retryAfterSeconds: Int?) -> String {
+        let hint = retryDelay(retryAfterSeconds) ?? "Try again shortly."
+        return "Too many checks. \(hint)"
+    }
+
     public static func signInMessage(
         statusCode: Int?,
-        errorCode: String?
+        errorCode: String?,
+        retryAfterSeconds: Int? = nil
     ) -> String {
+        if statusCode == 429 || errorCode?.uppercased() == "RATE_LIMIT_EXCEEDED" {
+            let hint = retryDelay(retryAfterSeconds) ?? "Please wait a moment and try again."
+            return "Too many sign-in attempts. \(hint)"
+        }
         switch errorCode?.uppercased() {
         case "ACCOUNT_DELETION_PENDING":
             return "Account deletion requested. Check deletion status to see if you can restore your account."
@@ -148,8 +246,6 @@ public enum AuthenticationErrorPresentation {
             return privateBetaRequired
         case "FORBIDDEN", "ACCOUNT_DISABLED":
             return "This account is disabled. Please contact support."
-        case "RATE_LIMIT_EXCEEDED":
-            return "Too many sign-in attempts. Please wait a moment and try again."
         case "SERVICE_UNAVAILABLE", "DATABASE_ERROR", "INTERNAL_ERROR":
             return signInUnavailable
         case "UNAUTHORIZED", "INVALID_CREDENTIALS":
@@ -158,8 +254,6 @@ public enum AuthenticationErrorPresentation {
             switch statusCode {
             case 400, 401, 404:
                 return invalidCredentials
-            case 429:
-                return "Too many sign-in attempts. Please wait a moment and try again."
             case let status? where (500...599).contains(status):
                 return signInUnavailable
             default:

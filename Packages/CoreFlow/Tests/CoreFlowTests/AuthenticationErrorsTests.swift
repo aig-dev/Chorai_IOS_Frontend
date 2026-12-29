@@ -2,6 +2,66 @@ import XCTest
 @testable import CoreFlow
 
 final class AuthenticationErrorsTests: XCTestCase {
+    func testSignInAndProviderRateLimitsPreserveTheServerDelayOnlyForRateLimits() {
+        XCTAssertEqual(AuthenticationErrorPresentation.signInMessage(
+            statusCode: 429, errorCode: nil, retryAfterSeconds: 1
+        ), "Too many sign-in attempts. Try again in 1 second.")
+        XCTAssertEqual(AuthenticationErrorPresentation.signInMessage(
+            statusCode: 429, errorCode: "RATE_LIMIT_EXCEEDED", retryAfterSeconds: 47
+        ), "Too many sign-in attempts. Try again in 47 seconds.")
+        XCTAssertFalse(AuthenticationErrorPresentation.signInMessage(
+            statusCode: 429, errorCode: nil, retryAfterSeconds: 0
+        ).contains("0 seconds"))
+        XCTAssertEqual(AuthenticationErrorPresentation.signInMessage(
+            statusCode: 403, errorCode: "PRODUCT_ACCESS_REQUIRED", retryAfterSeconds: 47
+        ), "Private Beta access is required. Enter a Product Access Code to continue.")
+    }
+
+    func testRegistrationErrorReportsOnlyKnownFieldsAndKeepsTheCodeForCorrections() throws {
+        let data = Data(#"{"success":false,"error_code":"CONFLICT","field":"username","message":"private detail"}"#.utf8)
+        let parsed = try XCTUnwrap(APIErrorPayload.decode(from: data, statusCode: 409))
+        XCTAssertEqual(parsed.field, .username)
+        let conflict = RegistrationFeedback(status: 409, code: parsed.code, field: parsed.field)
+        XCTAssertEqual(conflict.field, .username)
+        XCTAssertFalse(conflict.message.contains("private detail"))
+        XCTAssertTrue(conflict.message.contains("same email code"))
+        XCTAssertEqual(RegistrationFeedback(status: 409, code: "CONFLICT", field: .email).field, .email)
+        XCTAssertEqual(RegistrationFeedback(status: 403, code: "PRODUCT_ACCESS_REQUIRED").field, .accessCode)
+        XCTAssertEqual(RegistrationFeedback(status: 422, code: "INVALID_VERIFICATION_CODE").field, .verificationCode)
+        XCTAssertEqual(RegistrationFeedback(status: 400, code: "VALIDATION_ERROR", field: .password).field, .password)
+        XCTAssertNil(RegistrationFeedback(status: 403, code: "ACCOUNT_DELETION_PENDING").field)
+        let unknown = Data(#"{"success":false,"error_code":"CONFLICT","field":"unsupported"}"#.utf8)
+        let legacy = try XCTUnwrap(APIErrorPayload.decode(from: unknown, statusCode: 409))
+        XCTAssertNil(legacy.field)
+        XCTAssertEqual(RegistrationFeedback(status: 409, code: legacy.code).field, .username)
+    }
+
+    func testRateLimitsShowServerDelayForSendingAndRegistrationWithoutBlamingTheCode() {
+        for sendingCode in [false, true] {
+            let result = RegistrationFeedback(status: 429, code: "RATE_LIMIT_EXCEEDED",
+                                              retryAfterSeconds: 47, sendingCode: sendingCode)
+            XCTAssertNil(result.field)
+            XCTAssertTrue(result.message.contains("47 seconds"))
+            XCTAssertFalse(result.message.contains("expired"))
+        }
+        let missing = RegistrationFeedback(status: 429, code: nil, retryAfterSeconds: 0)
+        XCTAssertFalse(missing.message.contains("0 seconds"))
+    }
+
+    func testSignupFieldMappingSurvivesLegacyAndMalformedEnvelopes() throws {
+        for field in [RegistrationField.username, .email, .accessCode, .verificationCode, .password, .referralCode] {
+            let body = Data(#"{"error_code":"VALIDATION_ERROR","field":"\#(field.rawValue)"}"#.utf8)
+            let payload = try XCTUnwrap(APIErrorPayload.decode(from: body, statusCode: 400))
+            XCTAssertEqual(RegistrationFeedback(status: 400, code: payload.code, field: payload.field).field, field)
+        }
+        let body = Data(#"{"error_code":"PRODUCT_ACCESS_REQUIRED","field":{"unexpected":true}}"#.utf8)
+        let payload = try XCTUnwrap(APIErrorPayload.decode(from: body, statusCode: 403))
+        XCTAssertNil(payload.field)
+        XCTAssertEqual(RegistrationFeedback(status: 403, code: payload.code, field: payload.field).field, .accessCode)
+        XCTAssertNil(RegistrationFeedback(status: 500, code: "INTERNAL_ERROR", field: .verificationCode).field)
+        XCTAssertEqual(RegistrationFeedback(status: 422, code: nil).field, .verificationCode)
+    }
+
     func testAPIErrorPayloadDecodesFlatGoErrorCode() throws {
         let data = Data(
             #"{"success":false,"error_code":"UNAUTHORIZED","message":"invalid credentials"}"#.utf8

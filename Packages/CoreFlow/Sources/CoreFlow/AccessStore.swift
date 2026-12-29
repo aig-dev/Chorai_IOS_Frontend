@@ -140,6 +140,9 @@ public final class AccessStore: ObservableObject {
             }
         } catch is CancellationError {
             phase = .required
+        } catch AccessClaimError.rateLimited(let seconds) {
+            phase = .required
+            message = AuthenticationErrorPresentation.accessRateLimitMessage(retryAfterSeconds: seconds)
         } catch {
             phase = .required
             message = "We could not use that code. Check it and try again."

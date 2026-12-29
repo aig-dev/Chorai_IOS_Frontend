@@ -13,8 +13,12 @@ public final class InterestSelectionStore: ObservableObject {
     }
 
     public var canSave: Bool {
-        !isSaving
-            && (1...Self.maximumSelectionCount).contains(selectedDomains.count)
+        switch phase {
+        case .ready, .failed(.save, _):
+            return (1...Self.maximumSelectionCount).contains(selectedDomains.count)
+        default:
+            return false
+        }
     }
 
     public var isSaving: Bool {
@@ -31,13 +35,19 @@ public final class InterestSelectionStore: ObservableObject {
     }
 
     public func load(actorID: String) {
+        let normalizedActor = actorID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if self.actorID == normalizedActor {
+            switch phase {
+            case .loading, .ready, .saving, .failed(.save, _), .saved:
+                return
+            default:
+                break
+            }
+        }
         operationTask?.cancel()
         let currentRequest = UUID()
         requestID = currentRequest
 
-        let normalizedActor = actorID.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        )
         guard !normalizedActor.isEmpty else {
             self.actorID = nil
             options = []
@@ -49,7 +59,7 @@ public final class InterestSelectionStore: ObservableObject {
         options = []
         phase = .loading
         operationTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled, requestID == currentRequest else { return }
             do {
                 async let optionValues = service.fetchOptions()
                 async let selectedValues = service.fetchSelection()
@@ -63,6 +73,9 @@ public final class InterestSelectionStore: ObservableObject {
                     options: loaded.0,
                     selected: loaded.1
                 )
+                guard !options.isEmpty else {
+                    throw InterestSelectionError.transport(code: "empty_options")
+                }
                 phase = .ready
             } catch {
                 guard !Task.isCancelled, requestID == currentRequest else {
@@ -114,11 +127,15 @@ public final class InterestSelectionStore: ObservableObject {
         requestID = currentRequest
         phase = .saving
         operationTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled, requestID == currentRequest else { return }
             do {
                 let saved = try await service.save(domains: values)
                 guard !Task.isCancelled, requestID == currentRequest else {
                     return
+                }
+                guard Set(Self.normalize(saved).map({ $0.lowercased() }))
+                        == Set(values.map({ $0.lowercased() })) else {
+                    throw InterestSelectionError.transport(code: "invalid_selection_response")
                 }
                 options = Self.merge(
                     options: options.map(\.value),
@@ -140,10 +157,9 @@ public final class InterestSelectionStore: ObservableObject {
     ) -> [InterestSelectionOption] {
         let normalizedSelected = Set(
             normalize(selected)
-                .prefix(maximumSelectionCount)
                 .map { $0.lowercased() }
         )
-        return normalize(options).map {
+        return normalize(options + selected).map {
             InterestSelectionOption(
                 value: $0,
                 isSelected: normalizedSelected.contains($0.lowercased())

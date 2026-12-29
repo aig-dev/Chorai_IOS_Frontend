@@ -5,15 +5,17 @@ import Foundation
 struct NetworkCoreInterestSelectionService: CoreInterestSelectionServing,
     Sendable {
     private let network: NetworkManager
+    private let isCurrentSession: @MainActor @Sendable () -> Bool
 
     @MainActor
     init(network: NetworkManager = .shared) {
         self.network = network
+        self.isCurrentSession = network.captureSessionCheck()
     }
 
     func fetchOptions() async throws -> [String] {
         let response = try await firstValue(
-            from: network.getInterests(presentsError: false)
+            from: network.getInterests(presentsError: false, admission: isCurrentSession)
         )
         guard response.success else {
             throw InterestSelectionError.transport(code: "options_rejected")
@@ -23,7 +25,7 @@ struct NetworkCoreInterestSelectionService: CoreInterestSelectionServing,
 
     func fetchSelection() async throws -> [String] {
         let response = try await firstValue(
-            from: network.getUserInterests(presentsError: false)
+            from: network.getUserInterests(presentsError: false, admission: isCurrentSession)
         )
         guard response.success else {
             throw InterestSelectionError.transport(code: "selection_rejected")
@@ -32,13 +34,14 @@ struct NetworkCoreInterestSelectionService: CoreInterestSelectionServing,
     }
 
     func save(domains: [String]) async throws -> [String] {
+        guard !domains.isEmpty else { throw InterestSelectionError.transport(code: "empty_selection") }
         let response = try await firstValue(
             from: network.saveUserInterests(
                 request: SaveUserInterestsRequest(domains: domains),
-                presentsError: false
+                presentsError: false, admission: isCurrentSession
             )
         )
-        guard response.success else {
+        guard response.success, response.data.interestSelectionCompleted != false else {
             throw InterestSelectionError.transport(code: "save_rejected")
         }
         return response.data.domains
@@ -48,6 +51,7 @@ struct NetworkCoreInterestSelectionService: CoreInterestSelectionServing,
     private func firstValue<T: Sendable>(
         from publisher: @autoclosure @MainActor @Sendable () -> AnyPublisher<T, NetworkError>
     ) async throws -> T {
+        try Task.checkCancellation()
         do {
             guard let value = try await NetworkManager.firstValue(publisher()) else {
                 throw InterestSelectionError.transport(code: "empty_response")

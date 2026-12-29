@@ -578,9 +578,7 @@ struct GlobalMergeTaskPortalModifier: ViewModifier {
     @State private var isExpanded = false
 
     private var verifiedActorID: String? {
-        authManager.sessionPhase == .verified
-            ? authManager.currentUser?.id
-            : nil
+        authManager.canEnterProduct ? authManager.currentUser?.id : nil
     }
 
     private func synchronizeLifecycle() {
@@ -680,10 +678,14 @@ struct GlobalMergeTaskPortalModifier: ViewModifier {
                 }
             }
             .onAppear(perform: synchronizeLifecycle)
+            .environment(\.cardNavigationOnboardingStore, onboardingStore)
             .onChange(of: authManager.currentUser?.id) { _ in
                 synchronizeLifecycle()
             }
             .onChange(of: authManager.sessionPhase) { _ in
+                synchronizeLifecycle()
+            }
+            .onChange(of: authManager.canEnterProduct) { _ in
                 synchronizeLifecycle()
             }
             .onChange(of: scenePhase) { _ in
@@ -1207,6 +1209,7 @@ private final class MergeRootLifecycleOnboardingService:
 
     func respond(
         sessionID: String,
+        expectedState: String,
         input: OnboardingGuideInput
     ) -> AnyPublisher<OnboardingGuideSession, OnboardingGuideError> {
         Fail(error: .unknown).eraseToAnyPublisher()
@@ -1546,7 +1549,7 @@ private func onboardingFixtureSession(actor: Int) -> OnboardingGuideSession {
     OnboardingGuideSession(
         sessionID: "fixture-actor-\(actor)-session",
         flowKey: "onboarding_conversation",
-        flowVersion: OnboardingGuideStore.canonicalFlowVersion,
+        flowVersion: 1,
         status: "active",
         state: "product_merge_intro",
         scene: OnboardingGuideScene(

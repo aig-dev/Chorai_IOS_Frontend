@@ -8,6 +8,42 @@ import os
 
 @MainActor
 final class NetworkResponseExecutionTests: XCTestCase {
+    func testSignupAndCodeRequestsKeepActionableErrorMetadata() async throws {
+        let fixture = HTTPFixture()
+        let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)
+        for (index, status) in [409, 429, 429, 429].enumerated() {
+            let operation = Task {
+                if index == 3 {
+                    _ = try await NetworkManager.firstValue(network.claimAccess(
+                        ClaimInput(accessCode: "CRAI-TEST", idempotencyKey: "ios-example")
+                    ))
+                } else if index == 2 {
+                    _ = try await NetworkManager.firstValue(network.sendVerificationCode(email: "reader@example.invalid"))
+                } else {
+                    _ = try await NetworkManager.firstValue(network.register(
+                        username: "Reader", email: "reader@example.invalid", password: "SamplePass42",
+                        verificationCode: "123456"
+                    ))
+                }
+            }
+            _ = try await waitForDeletionRequest(fixture, at: index)
+            if status == 409 {
+                fixture.respond(#"{"success":false,"error_code":"CONFLICT","field":"username"}"#,
+                                status: status, at: index)
+            } else {
+                fixture.respond("", status: status, at: index, retryAfter: "47")
+            }
+            do {
+                try await operation.value
+                XCTFail("Unexpected signup success")
+            } catch NetworkError.api(let actual, _, _, let details) {
+                XCTAssertEqual(actual, status)
+                XCTAssertEqual(details.field, status == 409 ? .username : nil)
+                XCTAssertEqual(details.retryAfterSeconds, status == 429 ? 47 : nil)
+            }
+        }
+    }
+
     func testDeviceAlertRegistrationSendsOnlyCurrentSessionAndOpaqueReceipt() async throws {
         let fixture = HTTPFixture()
         let network = NetworkManager(baseURL: fixture.baseURL, session: fixture.session)

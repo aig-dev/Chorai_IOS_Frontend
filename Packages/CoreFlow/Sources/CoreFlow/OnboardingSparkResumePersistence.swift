@@ -56,9 +56,9 @@ public final class UserDefaultsOnboardingSparkResumeStore:
             )
             guard metadata.actorID == actorID,
                   metadata.sessionID == sessionID,
-                  !metadata.rootSourceAssetID
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .isEmpty else {
+                  metadata.rootSourceAssetID.range(
+                    of: #"\A[A-Za-z0-9_-]{1,64}\z"#, options: .regularExpression
+                  ) != nil else {
                 defaults.removeObject(forKey: storageKey)
                 return nil
             }
@@ -84,6 +84,11 @@ public final class UserDefaultsOnboardingSparkResumeStore:
 
     public func remove(actorID: String, sessionID: String) {
         defaults.removeObject(forKey: key(actorID: actorID, sessionID: sessionID))
+    }
+
+    public func removeIfMatching(actorID: String, sessionID: String, rootSourceAssetID: String) {
+        guard metadata(actorID: actorID, sessionID: sessionID)?.rootSourceAssetID == rootSourceAssetID else { return }
+        remove(actorID: actorID, sessionID: sessionID)
     }
 
     private func key(actorID: String, sessionID: String) -> String {

@@ -39,10 +39,12 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         stateLock.unlock()
         if first { handler?.stop() }
     }
-    func respond(status: Int = 200, body: Data, contentType: String = "application/json") {
+    func respond(status: Int = 200, body: Data, contentType: String = "application/json", retryAfter: String? = nil) {
         stateLock.lock(); defer { stateLock.unlock() }
         guard !stopped, let url = request.url else { return }
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": contentType])!, cacheStoragePolicy: .notAllowed)
+        var headers = ["Content-Type": contentType]
+        headers["Retry-After"] = retryAfter
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         completed = true
         client?.urlProtocolDidFinishLoading(self)
@@ -75,9 +77,10 @@ final class HTTPFixture: Sendable {
             onStart()
         }, stop: onStop))
     }
-    func respond(_ body: String, status: Int = 200, at index: Int = 0, contentType: String = "application/json") {
+    func respond(_ body: String, status: Int = 200, at index: Int = 0, contentType: String = "application/json",
+                 retryAfter: String? = nil) {
         let request = requests.withLock { $0[index] }
-        request.respond(status: status, body: Data(body.utf8), contentType: contentType)
+        request.respond(status: status, body: Data(body.utf8), contentType: contentType, retryAfter: retryAfter)
     }
     deinit { StubURLProtocol.remove(host: host); session.cancelAllRequests() }
 

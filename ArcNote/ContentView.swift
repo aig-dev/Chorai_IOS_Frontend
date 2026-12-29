@@ -119,6 +119,7 @@ struct ContentView: View {
                 NavigationStack {
                     ChooseInterestsView(onComplete: authManager.completeInterestSelection)
                 }
+                .id(authManager.currentUser?.id)
             } else {
                 TabBarView()
                     .id(authManager.currentNoteScope)

@@ -261,11 +261,12 @@ struct SignInView: View {
                     errorCode: nil
                 )
             )
-        case .api(let statusCode, let errorCode, _, _):
+        case .api(let statusCode, let errorCode, _, let details):
             showAlert(
                 message: AuthenticationErrorPresentation.signInMessage(
                     statusCode: statusCode,
-                    errorCode: errorCode
+                    errorCode: errorCode,
+                    retryAfterSeconds: details.retryAfterSeconds
                 )
             )
         case .unauthorized:
@@ -449,7 +450,7 @@ struct SignInView: View {
     private func routeAfterAuth(_ response: AuthResponse) {
         if let overrides = authEntryOverrides { overrides.onAuthenticated(.signIn); return }
         guard response.data.productAccess.status == "allowed" else { return }
-        if response.data.isNewUser == true {
+        if response.data.isNewUser == true && response.data.user.interestSelectionCompleted != true {
             showChooseInterests = true
         } else {
             showTabBar = true

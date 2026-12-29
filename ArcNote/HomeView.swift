@@ -1047,6 +1047,7 @@ struct HomeView: View {
         .navigationDestination(isPresented: $navigateToEdit) {
             if let cardId = selectedCardId {
                 NewNoteView(cardId: cardId)
+                    .environment(\.cardNavigationOnboardingStore, onboardingStore)
             } else {
                 EmptyView()
             }
@@ -1124,15 +1125,22 @@ struct NotesListView: View {
     }
 
     private var onboardingFinishAction: ((String, String) -> Bool)? {
-        guard onboardingStore?.contextualTipState == "elicit_signal" else { return nil }
+        guard let state = onboardingStore?.contextualTipState,
+              state == "elicit_signal" || state == "library_create_note" || state.hasPrefix("editor_") else { return nil }
         return finishOnboardingNote
     }
 
     private func finishOnboardingNote(cardID: String, content: String) -> Bool {
-        guard navigateToCreate, let onboardingStore,
-              onboardingStore.contextualTipState == "elicit_signal" else { return false }
+        guard navigateToCreate, let onboardingStore else { return false }
+        switch onboardingStore.contextualTipState {
+        case "elicit_signal":
+            onboardingStore.receive(.noteCreated(cardID: cardID, content: content))
+        case "editor_save":
+            onboardingStore.activate("editor.note_saved")
+        default:
+            return false
+        }
         navigateToCreate = false
-        onboardingStore.receive(.noteCreated(cardID: cardID, content: content))
         return true
     }
 
@@ -1170,6 +1178,7 @@ struct NotesListView: View {
                                 card: card,
                                 onShowMenu: { cardData in
                                     currentCardId = cardData.id
+                                    onboardingStore?.activate("library.card_menu_opened")
                                     print("设置当前卡片ID: \(cardData.id)")
                                     onShowMenu(cardData)
                                 },
@@ -1239,6 +1248,7 @@ struct NotesListView: View {
                                 )
                                 dismissLibraryTipIfVisible()
                                 navigateToCreate = true
+                                onboardingStore?.activate("library.note_create_started")
                             } label: {
                                 Label("New note", systemImage: "square.and.pencil")
                                     .font(.subheadline.weight(.semibold))
@@ -1268,6 +1278,7 @@ struct NotesListView: View {
                 onCreated: onNoteCreated,
                 onFinishCreation: onboardingFinishAction
             )
+            .environment(\.cardNavigationOnboardingStore, onboardingStore)
         }
         .onChange(of: navigateToCreate) { isPresented in
             // Pair one coverage update with each actual push/pop transition.

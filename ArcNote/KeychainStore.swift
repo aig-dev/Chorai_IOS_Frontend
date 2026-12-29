@@ -93,7 +93,12 @@ final class NetworkAccess: AccessServing, AccessCodePreflighting {
     }
 
     func claim(_ input: ClaimInput) async throws -> ClaimResult {
-        let response = try await first(network.claimAccess(input))
+        let response: ClaimResponse
+        do {
+            response = try await first(network.claimAccess(input))
+        } catch NetworkError.api(429, _, _, let details) {
+            throw AccessClaimError.rateLimited(retryAfterSeconds: details.retryAfterSeconds)
+        }
         guard response.success, response.data.access.isValid else {
             throw NetworkError.decodingError
         }
