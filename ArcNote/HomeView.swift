@@ -15,7 +15,7 @@ struct HomeView: View {
     let onCardRouteDismissed: (CardNavigationDismissal) -> Void
     let onCardRoutePresentationChanged: (Bool) -> Void
     let onLibrarySurfaceVisibilityChanged: (Bool) -> Void
-    @State private var selectedSegment = 0 // 0: Notes, 1: AI
+    @State private var selectedSegment = 0 // 0: My Notes, 1: Collections
 
     @State private var showPopupMenu = false
     @State private var popupMenuLayout: PopupMenuLayout = .grid2x2
@@ -29,7 +29,7 @@ struct HomeView: View {
     @State private var ownedCardActionRefresh: OwnedCardActionRefresh?
     @State private var ownedCardRefreshRequestID: UUID?
     @State private var ownedCardRefreshFailedID: String?
-    @StateObject private var favoritesManager = FavoritesManager.shared
+    private let favoritesManager = FavoritesManager.shared
     @State private var showDeleteConfirmation = false
     @State private var cardToDelete: UserCard? = nil
     @State private var animateDeleteConfirmation = false
@@ -102,7 +102,6 @@ struct HomeView: View {
     private func loadUserCards() {
         let descriptor = selectedSortOption.descriptor
         cardsManager.loadUserCards(
-            refresh: true,
             sortBy: descriptor.field.apiName,
             sortOrder: descriptor.order.apiName
         )
@@ -125,8 +124,7 @@ struct HomeView: View {
                 navigateToEdit = false
             }
         }
-        // Reload the current API sort and current submitted query, without resetting
-        // the user's segment, search text, or selected sort to a visual sample value.
+        // Keep the local sort. Only a submitted search needs a separate server read.
         loadUserCards()
         if librarySearchSession.isActive { retryLibrarySearch() }
     }
@@ -211,13 +209,7 @@ struct HomeView: View {
             librarySearchManager.applySort(selectedSortOption)
             return
         }
-        if selectedSegment == 0 {
-            // NotesList 排序
-            cardsManager.loadUserCards(refresh: true, sortBy: sortBy, sortOrder: sortOrder)
-        } else {
-            // Favorites list follows the Go API contract: page/per_page only.
-            favoritesManager.loadFavorites(refresh: true)
-        }
+        cardsManager.loadUserCards(sortBy: sortBy, sortOrder: sortOrder)
     }
 
     private var selectedSortOption: LibrarySortOption {
@@ -467,6 +459,8 @@ struct HomeView: View {
                     .accessibilityIdentifier("home.filter")
                 }
             }
+            // Keep the list origin stable when the Notes sort button disappears.
+            .frame(minHeight: 60)
         }
     }
 
@@ -581,6 +575,73 @@ struct HomeView: View {
             .fill(ChoraiTheme.raisedSurface)
     }
 
+    // Keep both scroll views mounted. Hidden rows must not handle taps or VoiceOver.
+    private var libraryLists: some View {
+        ZStack(alignment: .top) {
+            NotesListView(
+                cardsManager: cardsManager,
+                currentCardId: $currentCardId,
+                selectedCardId: $selectedCardId,
+                navigateToDetail: $navigateToDetail,
+                navigateToEdit: $navigateToEdit,
+                onShowMenu: { cardData in
+                    // 设置当前卡片数据
+                    currentMenuCardData = cardData
+                    popupMenuLayout = .grid3x3
+                },
+                onboardingStore: onboardingStore,
+                contextualTipStore: contextualTipStore,
+                onNoteCreated: onNoteCreated,
+                onCardRoutePresentationChanged: onCardRoutePresentationChanged
+            )
+            .opacity(selectedSegment == 0 ? 1 : 0)
+            .allowsHitTesting(selectedSegment == 0)
+            .accessibilityHidden(selectedSegment != 0)
+
+            CollectionsListView(
+                favoritesManager: favoritesManager,
+                isActive: selectedSegment == 1,
+                onShowMenu: { cardId in
+                    if let favorite = favoritesManager.favorites.first(where: { $0.id == cardId }) {
+                        let tempCard = UserCard(
+                            id: cardId,
+                            title: favorite.title ?? "",
+                            content: favorite.content,
+                            contentJSON: favorite.contentJSON,
+                            backgroundMediaRef: favorite.backgroundMediaRef,
+                            contentHash: favorite.contentHash ?? "",
+                            isPublic: false, // 收藏的卡片默认设为私有
+                            tags: favorite.tags ?? [],
+                            createdAt: favorite.createdAt,
+                            updatedAt: favorite.createdAt,
+                            likeCount: 0,
+                            commentCount: 0,
+                            isLiked: false,
+                            isPinned: favorite.isPinned,
+                            pinnedAt: favorite.pinnedAt,
+                            isFavorited: true,
+                            favoriteCount: favorite.favoriteCount ?? 0,
+                            rate: favorite.rate
+                        )
+                        // 设置当前卡片数据并显示菜单
+                        currentCardId = cardId
+                        currentMenuCardData = tempCard
+                        popupMenuLayout = .grid3x2
+                    }
+                },
+                onAvatarTap: { authorId in
+                    selectedActorId = authorId
+                    DispatchQueue.main.async {
+                        navigateToUserProfile = true
+                    }
+                }
+            )
+            .opacity(selectedSegment == 1 ? 1 : 0)
+            .allowsHitTesting(selectedSegment == 1)
+            .accessibilityHidden(selectedSegment != 1)
+        }
+    }
+
     var body: some View {
         KeyboardStableViewport(isFocused: isLibrarySearchFocused) { geometry in
             VStack(spacing: 0) {
@@ -646,73 +707,12 @@ struct HomeView: View {
                         }
                     },
                     onUnfavorite: { cardID in
-                        favoritesManager.unfavoriteCard(cardId: cardID) { result in
-                            if case .success = result {
-                                NotificationCenter.default.post(name: .choraiFavoriteChanged, object: nil, userInfo: ["cardID": cardID, "isFavorited": false])
-                                favoritesManager.removeFavoriteFromList(cardId: cardID)
-                                librarySearchManager.remove(cardID: cardID)
-                            }
-                        }
+                        favoritesManager.unfavoriteCard(cardId: cardID)
                     },
                     onRetry: retryLibrarySearch
                 )
-            } else if selectedSegment == 0 {
-                // Notes 列表
-                NotesListView(
-                    cardsManager: cardsManager,
-                    currentCardId: $currentCardId,
-                    selectedCardId: $selectedCardId,
-                    navigateToDetail: $navigateToDetail,
-                    navigateToEdit: $navigateToEdit,
-                    onShowMenu: { cardData in
-                        // 设置当前卡片数据
-                        currentMenuCardData = cardData
-                        popupMenuLayout = .grid3x3
-                    },
-                    onboardingStore: onboardingStore,
-                    contextualTipStore: contextualTipStore,
-                    onNoteCreated: onNoteCreated,
-                    onCardRoutePresentationChanged: onCardRoutePresentationChanged
-                )
             } else {
-                // Collect 列表
-                AIListView(
-                    onShowMenu: { cardId in
-                    // 找到对应的收藏卡片数据
-                    if let favorite = favoritesManager.favorites.first(where: { $0.id == cardId }) {
-                        let tempCard = UserCard(
-                            id: cardId,
-                            title: favorite.title ?? "",
-                            content: favorite.content,
-                            contentJSON: favorite.contentJSON,
-                            backgroundMediaRef: favorite.backgroundMediaRef,
-                            contentHash: "",
-                            isPublic: false, // 收藏的卡片默认设为私有
-                            tags: favorite.tags ?? [],
-                            createdAt: favorite.createdAt,
-                            updatedAt: favorite.createdAt,
-                            likeCount: 0,
-                            commentCount: 0,
-                            isLiked: false,
-                            isPinned: favorite.isPinned,
-                            pinnedAt: favorite.pinnedAt,
-                            isFavorited: true,
-                                favoriteCount: favorite.favoriteCount ?? 0,
-                                rate: favorite.rate
-                        )
-                        // 设置当前卡片数据并显示菜单
-                        currentCardId = cardId
-                        currentMenuCardData = tempCard
-                        popupMenuLayout = .grid3x2
-                    }
-                    },
-                    onAvatarTap: { authorId in
-                        selectedActorId = authorId
-                        DispatchQueue.main.async {
-                            navigateToUserProfile = true
-                        }
-                    }
-                )
+                libraryLists
             }
             }
             .frame(
@@ -781,6 +781,16 @@ struct HomeView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .cardReadSessionDidChange)) { _ in
             if librarySearchSession.isActive { exitLibrarySearch() }
+        }
+        .onReceive(CardEngagementCenter.shared.favorites) { change in
+            if librarySearchSession.scope == .collect && !change.isFavorited {
+                librarySearchManager.remove(cardID: change.cardID)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .cardReadInvalidated)) { event in
+            if librarySearchSession.scope == .collect, let id = event.object as? String {
+                librarySearchManager.remove(cardID: id)
+            }
         }
         .onChange(of: committedCardID) { cardID in
             presentCommittedCardIfNeeded(cardID)
@@ -1093,6 +1103,21 @@ private struct LibraryOnboardingSurfacePresentationReporter: View {
     }
 }
 
+private struct LibraryListPlaceholder: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Capsule().frame(width: 82, height: 10)
+            Capsule().frame(height: 13)
+            Capsule().frame(height: 13).frame(maxWidth: 210)
+        }
+        .foregroundStyle(ChoraiTheme.ink.opacity(0.08))
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading")
+        .accessibilityIdentifier("home.list.loading")
+    }
+}
+
 // MARK: - Notes 列表视图
 struct NotesListView: View {
     @ObservedObject var cardsManager: HomeCardsManager
@@ -1148,32 +1173,25 @@ struct NotesListView: View {
         ZStack {
             ScrollView {
                 LazyVStack(spacing: 20) {
-            if cardsManager.isLoading && cardsManager.cards.isEmpty {
-                VStack {
-                            Spacer(minLength: 0)
-                            RotatingLoaderView()
-                                .padding(.top, 120)
-                            Spacer(minLength: 0)
-                }
-                        .frame(maxWidth: .infinity)
-            } else if cardsManager.cards.isEmpty {
+                    if cardsManager.cards.isEmpty && cardsManager.isLoading {
+                        LibraryListPlaceholder()
+                    } else if cardsManager.cards.isEmpty {
                         VStack(spacing: 12) {
-                    Image(systemName: "doc.text")
-                        .font(.system(size: 48, weight: .light))
-                        .foregroundColor(ChoraiTheme.ink.opacity(0.5))
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 48, weight: .light))
+                                .foregroundColor(ChoraiTheme.ink.opacity(0.5))
                             Text("Your Chorai is empty")
-                        .font(.body.weight(.medium))
-                        .foregroundColor(ChoraiTheme.ink.opacity(0.7))
+                                .font(.body.weight(.medium))
+                                .foregroundColor(ChoraiTheme.ink.opacity(0.7))
                             Text("Start with a sentence, a question, or a small observation.")
-                        .font(.subheadline.weight(.regular))
-                        .foregroundColor(ChoraiTheme.ink.opacity(0.5))
-                        .multilineTextAlignment(.center)
-                }
+                                .font(.subheadline.weight(.regular))
+                                .foregroundColor(ChoraiTheme.ink.opacity(0.5))
+                                .multilineTextAlignment(.center)
+                        }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 160)
-            } else {
-                        ForEach(Array(cardsManager.cards.enumerated()), id: \.element.id) { index, entry in
-                            let card = entry
+                    } else {
+                        ForEach(cardsManager.cards) { card in
                             NotesCard(
                                 card: card,
                                 onShowMenu: { cardData in
@@ -1181,7 +1199,7 @@ struct NotesListView: View {
                                     print("设置当前卡片ID: \(cardData.id)")
                                     onShowMenu(cardData)
                                 },
-                                showMergeGuide: index == 0,
+                                showMergeGuide: card.id == cardsManager.cards.first?.id,
                                 onboardingState: onboardingStore?.contextualTipState,
                                 contextualTipStore: contextualTipStore,
                                 onCardTap: { cardId in
@@ -1193,36 +1211,20 @@ struct NotesListView: View {
                                     }
                                 }
                             )
-                            .onAppear {
-                                if index == cardsManager.cards.count - 1,
-                                   cardsManager.hasMoreData,
-                                   !cardsManager.isLoading {
-                                    cardsManager.loadMoreCards()
-                                }
-                            }
-                        }
-                        
-                        if cardsManager.isLoading && !cardsManager.cards.isEmpty {
-                            HStack {
-                                Spacer()
-                                RotatingLoaderView()
-                                Spacer()
-                            }
-                            .padding(.vertical, 20)
-                        }
                         }
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 24)
-                    .padding(.bottom, 84)
                 }
-                .refreshable {
-                    dismissLibraryTipIfVisible()
-                    cardsManager.refreshCards()
-                }
-                .onTapGesture {
-                    dismissLibraryTipIfVisible()
-                }
+                .padding(.horizontal, 24)
+                .padding(.top, 24)
+                .padding(.bottom, 84)
+            }
+            .refreshable {
+                dismissLibraryTipIfVisible()
+                await cardsManager.refreshCards()
+            }
+            .onTapGesture {
+                dismissLibraryTipIfVisible()
+            }
             
             VStack {
                 Spacer()
@@ -1366,28 +1368,28 @@ struct NotesListView: View {
     }
 }
 
-// MARK: - AI 列表视图
-struct AIListView: View {
+private struct CollectionsListView: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject var favoritesManager: FavoritesManager
+    let isActive: Bool
     let onShowMenu: (String) -> Void
     let onAvatarTap: ((String) -> Void)?
-    @StateObject private var favoritesManager = FavoritesManager.shared
-    
-    init(onShowMenu: @escaping (String) -> Void, onAvatarTap: ((String) -> Void)? = nil) {
-        self.onShowMenu = onShowMenu
-        self.onAvatarTap = onAvatarTap
-    }
     
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 20) {
-                if favoritesManager.isLoading && favoritesManager.favorites.isEmpty {
-                    VStack {
-                        Spacer(minLength: 0)
-                        RotatingLoaderView()
-                            .padding(.top, 120)
-                        Spacer(minLength: 0)
+                if !favoritesManager.hasLoaded && favoritesManager.favorites.isEmpty {
+                    if favoritesManager.error != nil {
+                        VStack(spacing: 8) {
+                            Text("Couldn’t load collections.")
+                            Button("Retry") { Task { await favoritesManager.refreshFavorites() } }
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier("home.collections.retry")
+                        }
+                        .padding(.vertical, 120)
+                    } else {
+                        LibraryListPlaceholder()
                     }
-                    .frame(maxWidth: .infinity)
                 } else if favoritesManager.favorites.isEmpty {
                     VStack {
                         Image(systemName: "doc.text")
@@ -1400,7 +1402,7 @@ struct AIListView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 160)
                 } else {
-                    ForEach(Array(favoritesManager.favorites.enumerated()), id: \.element.id) { index, favorite in
+                    ForEach(favoritesManager.favorites, id: \.id) { favorite in
                         HomePostCard(
                             profileImage: favorite.author.avatar ?? "",
                             name: favorite.author.username,
@@ -1416,7 +1418,7 @@ struct AIListView: View {
                             authorId: favorite.author.id,
                             menuCardData: UserCard(id: favorite.id, title: favorite.title ?? "", content: favorite.content,
                                 contentJSON: favorite.contentJSON, backgroundMediaRef: favorite.backgroundMediaRef,
-                                contentHash: "", isPublic: false, tags: favorite.tags ?? [],
+                                contentHash: favorite.contentHash ?? "", isPublic: false, tags: favorite.tags ?? [],
                                 createdAt: favorite.createdAt, updatedAt: favorite.createdAt,
                                 likeCount: 0, commentCount: 0, isLiked: false, isPinned: favorite.isPinned,
                                 pinnedAt: favorite.pinnedAt, isFavorited: true, favoriteCount: favorite.favoriteCount ?? 0, rate: favorite.rate),
@@ -1431,36 +1433,26 @@ struct AIListView: View {
                                 )
                             },
                             onUnfavorite: { cardId in
-                                favoritesManager.unfavoriteCard(cardId: cardId) { result in
-                                    switch result {
-                                    case .success:
-                                        NotificationCenter.default.post(name: .choraiFavoriteChanged, object: nil, userInfo: ["cardID": cardId, "isFavorited": false])
-                                        favoritesManager.removeFavoriteFromList(cardId: cardId)
-                                    case .failure(let error):
-                                        print("取消收藏失败: \(error.localizedDescription)")
-                                    }
-                                }
+                                favoritesManager.unfavoriteCard(cardId: cardId)
                             },
                             onAvatarTap: { authorId in
                                 onAvatarTap?(authorId)
                             }
                         )
-                        .onAppear {
-                            if index == favoritesManager.favorites.count - 1,
-                               favoritesManager.hasMoreData,
-                               !favoritesManager.isLoading {
-                            favoritesManager.loadMoreFavorites()
-                            }
-                        }
                     }
-                    
-                    if favoritesManager.isLoading && !favoritesManager.favorites.isEmpty {
-                        HStack {
-                            Spacer()
-                            RotatingLoaderView()
-                            Spacer()
+                    if isActive && favoritesManager.hasMoreData {
+                        if favoritesManager.error != nil {
+                            Button("Retry") { Task { await favoritesManager.loadMoreFavorites() } }
+                                .frame(minHeight: 44)
+                        } else {
+                            Color.clear.frame(height: 44)
+                                .overlay {
+                                    if favoritesManager.isLoadingMore { ProgressView() }
+                                }
+                                .task(id: favoritesManager.favorites.last?.id) {
+                                    await favoritesManager.loadMoreFavorites()
+                                }
                         }
-                        .padding(.vertical, 20)
                     }
                 }
             }
@@ -1468,12 +1460,14 @@ struct AIListView: View {
             .padding(.top, 24)
             .padding(.bottom, 84)
         }
-        .refreshable {
-            favoritesManager.refreshFavorites()
+        .refreshable { await favoritesManager.refreshFavorites() }
+        .task(id: isActive && scenePhase == .active) {
+            if isActive && scenePhase == .active { await favoritesManager.loadIfNeeded() }
         }
-        .onAppear {
-            if favoritesManager.favorites.isEmpty {
-                favoritesManager.loadFavorites(refresh: true)
+        .onReceive(NotificationCenter.default.publisher(for: .cardReadSessionDidChange)) { _ in
+            guard isActive && scenePhase == .active else { return }
+            Task { @MainActor in
+                if AuthManager.shared.cardReadSession != nil { await favoritesManager.loadIfNeeded() }
             }
         }
     }
@@ -2006,7 +2000,7 @@ struct HomePostCard: View {
                 }
             }.foregroundStyle(.secondary)
             LibraryCardContentPreview(content: content, contentJSON: contentJSON,
-                cardID: cardId, onTap: { onCardTap?(cardId) })
+                cardID: cardId, contentHash: menuCardData?.contentHash, onTap: { onCardTap?(cardId) })
                 .accessibilityIdentifier("home.card.body.\(cardId)")
             HStack(spacing: 7) {
                 ScrollView(.horizontal, showsIndicators: false) {

@@ -87,7 +87,12 @@ struct ExploreView: View {
                         },
                         onSpark: { onSpark($0.id) },
                         onCardVisible: { onFlowCardVisible($0.id) },
-                        onCardSaved: onFlowCardSaved,
+                        onCardSaved: { id in
+                            if let card = flowStore.browsingCards.first(where: { $0.id == id }) {
+                                FavoritesManager.shared.showSavedPreview(card)
+                            }
+                            onFlowCardSaved(id)
+                        },
                         onCardDismissed: onFlowCardDismissed,
                         onboardingStore: onboardingStore,
                         contextualTipStore: contextualTipStore,
@@ -568,7 +573,7 @@ private struct ExploreSearchResultCard: View {
                     // 左边一个 - 收藏按钮
                     if !isOwner {
                         Button(action: {
-                            engagement.toggleFavorite(for: card.id)
+                            engagement.toggleFavorite(for: card)
                         }) {
                             HStack(spacing: 4) {
                                 Image(systemName: engagement.getFavoriteState(for: card.id) ? "bookmark.fill" : "bookmark")

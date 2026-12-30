@@ -756,6 +756,12 @@ struct DetailView: View {
             object: nil,
             userInfo: ["cardID": cardId, "isFavorited": isFavorited, "count": favoriteCount]
         )
+        if isFavorited, let card = currentDetailUserCard, let author = displayedDetail?.author {
+            FavoritesManager.shared.showSavedPreview(
+                card, author: .init(id: author.actorId, username: author.userName, avatar: author.avatarUrl),
+                count: favoriteCount
+            )
+        }
     }
 
     // MARK: 发起会话

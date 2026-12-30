@@ -630,7 +630,7 @@ final class RecentNotesSyncUITests: XCTestCase {
 // reads/writes use queue.sync; immutable configuration and SDK handles are shared.
 final class RecentNotesServer: @unchecked Sendable {
     enum RemoteChange { case changed, removed }
-    enum LibraryFixture { case activeNote, trashedNote, twoCreates, lostCreate, malformedStale, accountDeletion }
+    enum LibraryFixture { case activeNote, collections, trashedNote, twoCreates, lostCreate, malformedStale, accountDeletion }
 
     let actorID: String
     let token: String
@@ -658,6 +658,13 @@ final class RecentNotesServer: @unchecked Sendable {
     let ownerRead = XCTestExpectation(description: "First owner policy GET")
     private var searchRequests: [Int] = []
     var searchPages: [Int] { queue.sync { searchRequests } }
+    private var favoritesReads = 0
+    var favoritesReadCount: Int { queue.sync { favoritesReads } }
+    private var favoriteCount = 0
+    private var failFavorites = false
+    func failFavoritesReads(_ fail: Bool) { queue.sync { failFavorites = fail } }
+    var savedCount: Int { queue.sync { favoriteCount } }
+    func setFavoriteCount(_ count: Int) { queue.sync { favoriteCount = count } }
     private var ownerReadCount = 0
     var ownerReads: Int { queue.sync { ownerReadCount } }
     private var holdPolicy = false
@@ -1010,6 +1017,24 @@ final class RecentNotesServer: @unchecked Sendable {
             ] as [String: Any])
         case ("GET", "/api/v1/onboarding/status"):
             send(connection, payload: ["completed": true, "needs_onboarding": false])
+        case ("GET", "/api/v1/explore/recommended") where libraryFixture == .collections:
+            send(connection, payload: [collectionCard(22, saved: favoriteCount > 0)])
+        case ("POST", "/api/v1/actors/me/favorites") where libraryFixture == .collections:
+            guard let input = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                  input["asset_id"] as? String == "ast_saved_22" else { send(connection, status: 400); return }
+            favoriteCount = 1
+            send(connection, payload: ["asset_id": "ast_saved_22", "favorite_id": "fav_0"])
+        case ("DELETE", "/api/v1/actors/me/favorites/ast_saved_22") where libraryFixture == .collections:
+            favoriteCount = 0
+            send(connection, payload: [:])
+        case ("GET", "/api/v1/actors/me/favorites"):
+            favoritesReads += 1
+            guard !failFavorites else { send(connection, status: 503, reason: "service_unavailable"); return }
+            let items: [[String: Any]] = (0..<favoriteCount).map { index in
+                let item = collectionCard(22 - index, saved: true)
+                return ["favorite_id": "fav_\(index)", "favorited_at": item["created_at"]!, "card": item]
+            }
+            send(connection, payload: items, meta: ["page": 1, "per_page": 20, "total": items.count])
         case ("GET", "/api/cards") where libraryFixture == .activeNote:
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             func value(_ key: String) -> String? { query.first { $0.name == key }?.value }
@@ -1106,6 +1131,19 @@ final class RecentNotesServer: @unchecked Sendable {
     private func sendManifest(_ connection: NWConnection) {
         let entries = cards.map { ["asset_id": $0["id"]!, "sync_token": $0["sync_token"]!, "lifecycle": $0["lifecycle"]!] }
         send(connection, payload: ["protocol_version": 3, "complete": true, "notes": entries] as [String: Any])
+    }
+
+    private func collectionCard(_ number: Int, saved: Bool) -> [String: Any] {
+        var item = makeCard(number)
+        item["id"] = "ast_saved_\(number)"
+        item["title"] = "A collected thought \(number)"
+        item["is_public"] = true
+        item["is_owner"] = false
+        item["is_favorited"] = saved
+        item["favorite_count"] = saved ? 1 : 0
+        item["owner_actor_id"] = "other"
+        item["author"] = ["actor_id": "other", "username": "Another reader"]
+        return item
     }
 
     private func makeCard(_ number: Int) -> [String: Any] {

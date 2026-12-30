@@ -179,7 +179,9 @@ CardPreviewValue(input: card.previewInput(snapshotID: snapshotID)) { value in
 }
 ```
 
-Production views use the shared reader. Explicit DEBUG visual-fixture roots inject an isolated reader/cache; this does not grant anonymous product access.
+For the first layout after returning, CardPreviewReader can supply an exact hit from the same bounded cache. This synchronous lookup verifies the current scope, cache token, version and display inputs. It starts no work and leaves recency unchanged. The existing asynchronous read still owns recency and any necessary parsing. Collection rows preserve the server content hash when supplied.
+
+Production views use the shared reader. Explicit DEBUG visual-fixture roots inject an isolated reader/cache. This does not grant anonymous product access.
 
 ### Library search and sorting
 
@@ -451,9 +453,17 @@ CoreFlow/editor actor inputs and results are Sendable; the JPEG queue has checke
 
 ## Library list projection — implemented
 
-HomeCardsManager owns one HomeCardProjectionWorker and one drainer. Immutable OfflineNote snapshots carry their original NoteStoreScope into the worker. Mapping, date formatting and sorting run off-main; changed rows are sorted and merged with unaffected rows in O(n + k log k). Scope/sort resets supersede queued input, per-ID deltas coalesce, and MainActor publishes only a result with the current generation and no newer pending changes. Scope changes clear visible cards immediately. Library mode and public-profile mode cannot publish into one another. Initial loading remains active until synchronization and the current projection finish, preventing a populated offline library from briefly showing its empty state.
+HomeCardsManager owns one HomeCardProjectionWorker and one drainer. Immutable OfflineNote snapshots carry their original NoteStoreScope into the worker. Mapping, date formatting and sorting run off-main. Changed rows are sorted and merged with unaffected rows in O(n + k log k). Scope and sort resets supersede queued input, per-ID deltas coalesce, and MainActor publishes only a result with the current generation and no newer pending changes. Scope changes clear visible cards immediately. Library mode and public-profile mode cannot publish into one another.
+
+My Notes binds to the existing SQLite-backed NoteLibraryStore. The first placeholder ends when the current local projection is ready. Returning to Library reuses that projection. Sorting recomputes it locally while the previous rows stay readable. LocalNotesController and NoteSyncCoordinator own startup, foreground, connectivity and edit synchronization. Pull-to-refresh explicitly awaits synchronization and the resulting projection. A committed Merge already queues its own download.
 
 NoteLibraryStore retains synchronous authority and revision checks while merging committed batches in O(n + k log k), avoiding repeated array scans. This atomic publication does not gain an await. Immediate post-edit action state reads the committed local note while its display projection is pending.
+
+My Notes and Collections keep separate scroll views mounted across segment changes. Only the selected list accepts input and appears to VoiceOver. Submitted searches keep their own request and result state.
+
+FavoritesManager retains the current session's Collections in memory, including a successful empty result. Visits reuse this snapshot for 60 seconds and share any in-flight read. A later entry or a manual refresh revalidates the loaded pages together so a reader on a later page keeps their place. A temporary failure preserves the snapshot and delays the next automatic refresh for 60 seconds. Pull-to-refresh bypasses that delay. A failed first read offers Retry, and a failed next page can be requested again.
+
+Confirmed saves can supply a public preview immediately. A receipt without enough data triggers a read if the collection was already open. Confirmed removals and access revocations discard the row and retire older reads. Pagination is refreshed when deletion shifts the next page. A session change or access denial clears the snapshot. The server remains authoritative for visibility, order and save timestamps. See the [Home and Collections verification record](../qa/2026-12-29-home-collections.md).
 
 ## Shared reads and public pagination — implemented
 

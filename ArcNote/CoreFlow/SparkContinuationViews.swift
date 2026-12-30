@@ -482,6 +482,9 @@ struct SparkContinuationView: View {
                                     object: nil,
                                     userInfo: ["cardID": cardID, "isFavorited": isFavorited, "count": count]
                                 )
+                                if isFavorited, result.card.id == cardID {
+                                    FavoritesManager.shared.showSavedPreview(result.card, count: count)
+                                }
                             }) { assetID in
                                 onboardingStore?.receive(
                                     .sparkResultSaved(assetID: assetID)

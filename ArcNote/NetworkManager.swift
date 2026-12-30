@@ -2276,30 +2276,18 @@ extension NetworkManager {
         .store(in: &cancellables)
     }
 
-    func getFavorites(page: Int = 1, perPage: Int = 20, completion: @escaping (Result<FavoritesListResponse, NetworkError>) -> Void) {
-        let parameters: Parameters = [
-            "per_page": perPage,
-            "page": page
-        ]
-
-        self.request(
+    func getFavorites(page: Int, perPage: Int) async throws -> FavoritesListResponse {
+        let read = request(
             endpoint: "/api/v1/actors/me/favorites",
             method: .get,
-            parameters: parameters,
+            parameters: ["per_page": perPage, "page": page],
             encoding: URLEncoding.default,
-            responseType: FavoritesListResponse.self
+            responseType: FavoritesListResponse.self,
+            presentsError: false,
+            admission: captureSessionCheck()
         )
-        .sink(
-            receiveCompletion: { completionResult in
-                if case .failure(let error) = completionResult {
-                    completion(.failure(error))
-                }
-            },
-            receiveValue: { response in
-                completion(.success(response))
-            }
-        )
-        .store(in: &cancellables)
+        guard let page = try await Self.firstValue(read) else { throw NetworkError.noData }
+        return page
     }
 
     func deleteCard(cardId: String, completion: @escaping (Result<NetworkResponse<CardMessageData>, NetworkError>) -> Void) {

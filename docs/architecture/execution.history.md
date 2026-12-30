@@ -1,5 +1,9 @@
 # Execution boundary history
 
+## 2026-12-29 — Home and Collections
+
+My Notes now opens and sorts from the local library. Collections reuses session results for 60 seconds, including empty lists. Confirmed saves and removals update the list immediately when enough data is available. Both segments retain their scroll position. The [simulator checks](../qa/2026-12-29-home-collections.md) reduced five list reads to one for repeated visits to empty Collections and verified that a failed refresh leaves the previous rows visible.
+
 ## 2026-12-27 — Sharing, search and unread results
 
 Aligned the visible tab names and the Library menu with Web. Separated private link copying from image export and verified that retrying and copying do not submit a visibility write. Kept earlier search results on a temporary page failure and added Show all for an empty filtered inbox. The simulator gate covers all three paths. The [local API check](execution.md#receiving-a-system-share) also verifies the queue before and after activation, replay, actor isolation and Web continuation.

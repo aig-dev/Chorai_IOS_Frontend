@@ -69,7 +69,9 @@ final class MergeBackgroundNavigationSourceContractTests: XCTestCase {
         let loadEnd = try XCTUnwrap(home.range(of: "private func handleOwnedCardActionCommit", range: loadStart.upperBound..<home.endIndex))
         let load = String(home[loadStart.lowerBound..<loadEnd.lowerBound])
         XCTAssertTrue(load.contains("let descriptor = selectedSortOption.descriptor"))
-        XCTAssertTrue(load.contains("refresh: true"))
+        XCTAssertFalse(load.contains("refresh: true"), "The Merge receipt already owns its download")
+        XCTAssertFalse(home.contains("cardsManager.loadUserCards(refresh: true"))
+        XCTAssertTrue(home.contains("await cardsManager.refreshCards()"), "Pull-to-refresh still awaits synchronization")
         XCTAssertTrue(load.contains("sortBy: descriptor.field.apiName"))
         XCTAssertTrue(load.contains("sortOrder: descriptor.order.apiName"))
         XCTAssertFalse(load.contains("selectedFilter ="), "A Merge refresh preserves the user's chosen Library sort")
@@ -77,7 +79,7 @@ final class MergeBackgroundNavigationSourceContractTests: XCTestCase {
         XCTAssertTrue(cardsManager.contains("func promoteCommittedCard(id:"))
         XCTAssertTrue(cardsManager.contains("library.changes.sink"))
         XCTAssertTrue(cardsManager.contains("presentLocalNotes"))
-        XCTAssertTrue(cardsManager.contains("library.synchronize"))
+        XCTAssertTrue(cardsManager.contains("await library.synchronize(forceRetry: true)"))
     }
 
     func testAppRootSynchronizesMergeRuntimeBeforeActorActivation() throws {

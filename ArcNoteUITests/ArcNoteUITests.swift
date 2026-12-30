@@ -569,6 +569,135 @@ final class ArcNoteUITests: XCTestCase {
         openOrdinaryLibrary()
     }
 
+    func testHomeReusesEmptyCollectionsAcrossSegmentsAndTabs() throws {
+        let server = try RecentNotesServer(libraryFixture: .activeNote)
+        defer { app.terminate(); server.stop() }
+        try openPrivacyFixture(server)
+        let note = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.card.menu.local-note:")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 15))
+        let empty = app.staticTexts["No favorites yet"]
+        let segments = app.segmentedControls.buttons
+        segments["Collections"].tap()
+        XCTAssertTrue(empty.waitForExistence(timeout: 5))
+        XCTAssertEqual(server.favoritesReadCount, 1)
+        for tab in ["tab.flow", "tab.chat"] {
+            tapButton(tab)
+            openOrdinaryLibrary()
+            XCTAssertTrue(segments["Collections"].isSelected)
+            XCTAssertTrue(empty.exists)
+            segments["My Notes"].tap()
+            XCTAssertTrue(note.isHittable)
+            XCTAssertFalse(app.otherElements["home.list.loading"].exists)
+            segments["Collections"].tap()
+            XCTAssertTrue(empty.exists)
+        }
+        XCTAssertEqual(server.favoritesReadCount, 1)
+        captureVisual("home-cached-empty")
+    }
+
+    func testCollectionsFollowsConfirmedSavesWhileListIsUnavailable() throws {
+        continueAfterFailure = false
+        let server = try RecentNotesServer(libraryFixture: .collections)
+        defer { app.terminate(); server.stop() }
+        try openPrivacyFixture(server)
+        app.segmentedControls.buttons["Collections"].tap()
+        let empty = app.staticTexts["No favorites yet"]
+        XCTAssertTrue(empty.waitForExistence(timeout: 10))
+        server.failFavoritesReads(true)
+        tapButton("tab.flow")
+        let save = "flow.favorite.ast_saved_22"
+        waitForEnabledButton(save).tap()
+        waitForAccessibilityValue(save, expected: "true")
+        XCTAssertEqual(server.savedCount, 1)
+        openOrdinaryLibrary()
+        let row = app.buttons["home.card.menu.ast_saved_22"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertFalse(empty.exists)
+        XCTAssertFalse(app.buttons["home.collections.retry"].exists)
+        XCTAssertEqual(server.favoritesReadCount, 1, "A confirmed card already supplies its preview")
+        captureVisual("home-saved-during-outage")
+        waitForEnabledButton("Remove from collection").tap()
+        XCTAssertTrue(empty.waitForExistence(timeout: 5))
+        XCTAssertFalse(row.exists)
+        XCTAssertEqual(server.savedCount, 0)
+        XCTAssertEqual(server.favoritesReadCount, 1, "A complete collection can remove a row locally")
+        tapButton("tab.flow")
+        waitForAccessibilityValue(save, expected: "false")
+    }
+
+    func testCollectionsRetriesFirstReadAndKeepsRowsThroughFailedPull() throws {
+        continueAfterFailure = false
+        let server = try RecentNotesServer(libraryFixture: .collections)
+        defer { app.terminate(); server.stop() }
+        server.setFavoriteCount(1)
+        server.failFavoritesReads(true)
+        try openPrivacyFixture(server)
+        app.segmentedControls.buttons["Collections"].tap()
+        let retry = waitForEnabledButton("home.collections.retry")
+        XCTAssertFalse(app.staticTexts["No favorites yet"].exists)
+        server.failFavoritesReads(false)
+        retry.tap()
+        let row = app.buttons["home.card.menu.ast_saved_22"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let reads = server.favoritesReadCount
+        server.failFavoritesReads(true)
+        // A short flick can release before the native refresh control arms.
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.40))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.85))
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+        let attempted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in server.favoritesReadCount > reads }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [attempted], timeout: 5), .completed)
+        XCTAssertTrue(row.isHittable)
+        XCTAssertFalse(retry.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        captureVisual("home-cached-after-failed-pull")
+    }
+
+    func testHomeKeepsIndependentScrollPositions() throws {
+        let server = try RecentNotesServer()
+        defer { app.terminate(); server.stop() }
+        server.setFavoriteCount(18)
+        try openPrivacyFixture(server)
+        func visibleRow(_ prefix: String) throws -> (button: XCUIElement, y: CGFloat) {
+            let menus = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.card.menu." + prefix))
+            let row = try XCTUnwrap(menus.allElementsBoundByIndex.first(where: { $0.isHittable }))
+            return (app.buttons[row.identifier], row.frame.midY)
+        }
+        let segments = app.segmentedControls.buttons
+        let note = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.card.menu.local-note:")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 15))
+        let firstNote = app.buttons[note.identifier]
+        let subtitleY = app.staticTexts["Your thinking, in progress."].frame.midY
+        app.swipeUp()
+        XCTAssertFalse(firstNote.isHittable)
+        let notesAnchor = try visibleRow("local-note:")
+        segments["Collections"].tap()
+        let firstFavorite = app.buttons["home.card.menu.ast_saved_22"]
+        XCTAssertTrue(firstFavorite.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["Ideas worth returning to."].frame.midY, subtitleY, accuracy: 2)
+        XCTAssertFalse(app.buttons["home.filter"].exists)
+        app.swipeUp()
+        app.swipeUp()
+        XCTAssertFalse(firstFavorite.isHittable)
+        let savedAnchor = try visibleRow("ast_saved_")
+        captureVisual("home-before-switch-collections")
+        segments["My Notes"].tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertFalse(firstNote.isHittable)
+        XCTAssertEqual(notesAnchor.button.frame.midY, notesAnchor.y, accuracy: 5)
+        captureVisual("home-restored-notes")
+        segments["Collections"].tap()
+        XCTAssertFalse(firstFavorite.isHittable)
+        XCTAssertEqual(savedAnchor.button.frame.midY, savedAnchor.y, accuracy: 5, "Collections moved after switching segments")
+        tapButton("tab.flow")
+        openOrdinaryLibrary()
+        XCTAssertTrue(segments["Collections"].isSelected)
+        XCTAssertFalse(firstFavorite.isHittable)
+        XCTAssertEqual(savedAnchor.button.frame.midY, savedAnchor.y, accuracy: 5, "Collections moved after switching tabs")
+        XCTAssertEqual(server.favoritesReadCount, 1)
+        captureVisual("home-restored-collections")
+    }
+
     func testLibraryPinAndUnpinRoundTripKeepsItsLocalRow() throws {
         continueAfterFailure = false
         let server = try RecentNotesServer(libraryFixture: .activeNote)

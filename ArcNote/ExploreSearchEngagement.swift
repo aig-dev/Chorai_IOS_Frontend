@@ -106,7 +106,8 @@ final class ExploreSearchEngagement: ObservableObject {
         }
     }
 
-    func toggleFavorite(for cardId: String) {
+    func toggleFavorite(for card: Card) {
+        let cardId = card.id
         guard authManager.currentUser != nil else {
             return
         }
@@ -129,7 +130,12 @@ final class ExploreSearchEngagement: ObservableObject {
             cardFavoriteStates[cardId] = true
             cardFavoriteCounts[cardId] = currentCount + 1
             addFavorite(cardId: cardId) { [weak self] success in
-                guard let self, !success, AuthManager.shared.sessionGeneration == generation else { return }
+                guard AuthManager.shared.sessionGeneration == generation else { return }
+                if success {
+                    FavoritesManager.shared.showSavedPreview(card.asFlowCard, count: currentCount + 1)
+                    return
+                }
+                guard let self else { return }
                 self.cardFavoriteStates[cardId] = false
                 self.cardFavoriteCounts[cardId] = currentCount
             }

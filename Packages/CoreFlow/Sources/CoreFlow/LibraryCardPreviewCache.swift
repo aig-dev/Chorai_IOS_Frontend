@@ -114,13 +114,18 @@ public final class LibraryCardPreviewCache {
         token.sessionID == sessionID && token.invalidationID == invalidations[token.key.cardID]
     }
 
+    /// Layout can use an exact cache hit without parsing, starting work or changing recency.
+    public func cachedPresentation(_ input: LibraryCardPreviewInput, token: ReadToken) -> LibraryCardPresentation? {
+        guard input.key == token.key, isCurrent(token),
+              let entry = saved[token.key], entry.input == input else { return nil }
+        return entry.preview.value
+    }
+
     public func read(_ input: LibraryCardPreviewInput, token: ReadToken) async -> LibraryCardPresentation? {
         guard input.key == token.key, isCurrent(token), !Task.isCancelled else { return nil }
-        if let entry = saved[input.key] {
-            if entry.input == input {
-                touch(input.key)
-                return entry.preview.value
-            }
+        if let value = cachedPresentation(input, token: token) {
+            touch(input.key)
+            return value
         }
         // Different visible consumers may own different immutable snapshots of
         // the same card. Retire only cancellation/invalidation, not their peers.

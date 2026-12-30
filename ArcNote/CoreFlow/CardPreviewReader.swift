@@ -68,6 +68,11 @@ final class CardPreviewReader: ObservableObject {
         return Scope(access: access, token: cache.token(for: input.cardID, localScope: input.localScope))
     }
 
+    func cachedPresentation(_ input: LibraryCardPreviewInput, scope: Scope) -> LibraryCardPresentation? {
+        guard self.scope(for: input) == scope else { return nil }
+        return cache.cachedPresentation(input, token: scope.token)
+    }
+
     func read(_ input: LibraryCardPreviewInput, scope: Scope) async -> LibraryCardPresentation? {
         guard self.scope(for: input) == scope else { return nil }
         let presentation = await cache.read(input, token: scope.token)
@@ -132,7 +137,10 @@ private struct ObservedCardPreviewValue<Content: View>: View {
 
     var body: some View {
         let request = input.flatMap { input in reader.scope(for: input).map { Request(input: input, scope: $0) } }
-        content(loaded?.request == request ? loaded?.presentation : nil)
+        let visible = loaded?.request == request ? loaded?.presentation : request.flatMap {
+            reader.cachedPresentation($0.input, scope: $0.scope)
+        }
+        content(visible)
             .task(id: request, priority: priority) {
                 guard let request else { loaded = nil; return }
                 guard loaded?.request != request,

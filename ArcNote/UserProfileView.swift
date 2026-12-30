@@ -508,6 +508,7 @@ struct UserPostCard: View {
             return
         }
         guard !disableFavorite, card.isOwner != true else { return }
+        guard let session = AuthManager.shared.cardReadSession else { return }
 
         let networkManager = NetworkManager.shared
 
@@ -522,10 +523,11 @@ struct UserPostCard: View {
                         }
                     },
                     receiveValue: { response in
-                        if response.success {
+                        if response.success, AuthManager.shared.cardReadSession == session {
                             self.isFavorited = false
                             self.favoriteCount = max(0, self.favoriteCount - 1)
-                            print("取消收藏成功")
+                            CardEngagementCenter.shared.publishFavorite(
+                                .init(cardID: card.id, isFavorited: false, favoriteCount: favoriteCount))
                         }
                     }
                 )
@@ -541,9 +543,16 @@ struct UserPostCard: View {
                         }
                     },
                     receiveValue: { response in
-                        if response.success {
+                        if response.success, AuthManager.shared.cardReadSession == session {
                             self.isFavorited = true
                             self.favoriteCount += 1
+                            CardEngagementCenter.shared.publishFavorite(
+                                .init(cardID: card.id, isFavorited: true, favoriteCount: favoriteCount))
+                            if let authorID = card.ownerActorId {
+                                FavoritesManager.shared.showSavedPreview(
+                                    card, author: .init(id: authorID, username: username, avatar: avatarUrl),
+                                    count: favoriteCount)
+                            }
                         }
                     }
                 )

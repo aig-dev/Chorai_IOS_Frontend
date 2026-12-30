@@ -5,6 +5,30 @@ import CoreFlow
 @MainActor
 final class CardPreviewReaderTests: XCTestCase {
 
+    func testFirstLayoutReusesOnlyAnExactAuthorizedPreview() async throws {
+        let notifications = NotificationCenter()
+        var session: UInt64? = 1
+        let reader = CardPreviewReader(remoteSession: { session }, localScope: { nil }, notifications: notifications)
+        let original = LibraryCardPreviewInput(cardID: "saved", contentHash: "h", snapshotID: UUID(),
+                                               content: "Saved text", contentJSON: nil)
+        let scope = try XCTUnwrap(reader.scope(for: original))
+        XCTAssertNil(reader.cachedPresentation(original, scope: scope))
+        _ = await reader.read(original, scope: scope)
+        let returning = LibraryCardPreviewInput(cardID: "saved", contentHash: "h", snapshotID: UUID(),
+                                                content: "Saved text", contentJSON: nil)
+        XCTAssertEqual(reader.cachedPresentation(returning, scope: scope)?.preview.text, "Saved text")
+        let changed = LibraryCardPreviewInput(cardID: "saved", contentHash: "h", snapshotID: UUID(),
+                                              content: "Changed text", contentJSON: nil)
+        XCTAssertNil(reader.cachedPresentation(changed, scope: scope))
+        session = nil
+        XCTAssertNil(reader.cachedPresentation(original, scope: scope))
+        session = 1
+        notifications.post(name: .cardReadInvalidated, object: "saved")
+        XCTAssertNil(reader.cachedPresentation(original, scope: scope))
+        let next = try XCTUnwrap(reader.scope(for: original))
+        XCTAssertNil(reader.cachedPresentation(original, scope: next))
+    }
+
     func testOverlappingViewsWithDistinctSnapshotIDsBothReceivePreview() async throws {
         let first = LibraryCardPreviewInput(cardID: "shared", contentHash: nil, snapshotID: UUID(), content: "Shared", contentJSON: nil)
         let second = LibraryCardPreviewInput(cardID: "shared", contentHash: nil, snapshotID: UUID(), content: "Shared", contentJSON: nil)

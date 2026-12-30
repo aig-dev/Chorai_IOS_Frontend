@@ -34,7 +34,6 @@ class HomeCardsManager: ObservableObject {
     private var profileReadPage: Int?
     private var profileRead: AnyCancellable?
     private var sessionObservation: AnyCancellable?
-    private var loadingGeneration: UInt64 = 0
     private let projectionWorker: HomeCardProjectionWorker
     private let injectedLibrary: NoteLibraryStore?
     private var library: NoteLibraryStore { injectedLibrary ?? LocalNotesController.shared.library }
@@ -81,26 +80,23 @@ class HomeCardsManager: ObservableObject {
         }
     }
 
+    // Home reads the current library. The app already owns foreground, edit and retry sync.
     func loadUserCards(refresh: Bool = false, sortBy: String? = nil, sortOrder: String? = nil) {
         observeLibraryIfNeeded()
         let rebuild = !isOwnedLibrary || (sortBy != nil && sortBy != currentSortBy)
             || (sortOrder != nil && sortOrder != currentSortOrder)
-        if !isOwnedLibrary { cards = []; retirePublicRead(); profileActorID = nil; profileSession = nil }
-        isOwnedLibrary = true
+        if !isOwnedLibrary {
+            retirePublicRead()
+            profileActorID = nil; profileSession = nil
+            isOwnedLibrary = true
+            cards = []; error = nil
+            hasMoreData = false
+            isLoading = true
+        }
         if let sortBy { currentSortBy = sortBy }
         if let sortOrder { currentSortOrder = sortOrder }
-        hasMoreData = false
         if rebuild { presentLocalNotes(library.notes, scope: library.scope) }
-        if injectedLibrary == nil { LocalNotesController.shared.refreshAccess() }
-        loadingGeneration &+= 1
-        let generation = loadingGeneration
-        isLoading = true
-        Task {
-            await library.synchronize(forceRetry: refresh)
-            // Offline synchronization can finish before the first display projection.
-            await waitForLocalProjection()
-            if isOwnedLibrary, generation == loadingGeneration { isLoading = false }
-        }
+        if refresh { Task { await refreshCards() } }
     }
 
     private func presentLocalNotes(_ notes: [OfflineNote], scope: NoteStoreScope?) {
@@ -140,6 +136,7 @@ class HomeCardsManager: ObservableObject {
                 guard self.isOwnedLibrary, generation == self.projectionGeneration,
                       self.pendingReset == nil, self.pendingChanges.isEmpty, self.pendingRemovals.isEmpty else { continue }
                 self.cards = result
+                if self.isLoading { self.isLoading = false }
             }
             self.projectionTask = nil
         }
@@ -149,12 +146,7 @@ class HomeCardsManager: ObservableObject {
 
     func promoteCommittedCard(id: String) {
         let library = library
-        observeLibraryIfNeeded()
-        if !isOwnedLibrary {
-            cards = []; retirePublicRead(); profileActorID = nil; profileSession = nil
-            presentLocalNotes(library.notes, scope: library.scope)
-        }
-        isOwnedLibrary = true
+        loadUserCards()
         // The commit already queued the download. Later inserts arrive via library.changes.
         if let note = library.notes.first(where: { $0.serverAssetID == id }) {
             updateLocalCards([note], removed: [], scope: library.scope)
@@ -165,7 +157,7 @@ class HomeCardsManager: ObservableObject {
         observeLibraryIfNeeded()
         guard let session = readSession else {
             isOwnedLibrary = false
-            projectionGeneration &+= 1; loadingGeneration &+= 1
+            projectionGeneration &+= 1
             pendingReset = nil; pendingChanges.removeAll(); pendingRemovals.removeAll()
             retirePublicRead(); cards = []; isLoading = false; error = .unauthorized
             profileActorID = nil; profileSession = nil; hasMoreData = false
@@ -176,7 +168,6 @@ class HomeCardsManager: ObservableObject {
         if sameProfile, !refresh, !hasMoreData { return }
         projectionGeneration &+= 1
         pendingReset = nil; pendingChanges.removeAll(); pendingRemovals.removeAll()
-        loadingGeneration &+= 1
         isOwnedLibrary = false
         retirePublicRead()
         if !sameProfile || refresh { currentPage = 1; cards = []; hasMoreData = true }
@@ -213,14 +204,14 @@ class HomeCardsManager: ObservableObject {
     }
 
     func loadMoreCards() {
-        guard hasMoreData && !isLoading else { return }
-        if !isOwnedLibrary, let profileActorID { loadPublicProfileCards(actorId: profileActorID) }
-        else { loadUserCards(refresh: false) }
+        guard !isOwnedLibrary, let profileActorID, hasMoreData, !isLoading else { return }
+        loadPublicProfileCards(actorId: profileActorID)
     }
 
-    func refreshCards() {
-        if !isOwnedLibrary, let profileActorID { loadPublicProfileCards(actorId: profileActorID, refresh: true) }
-        else { loadUserCards(refresh: true) }
+    func refreshCards() async {
+        guard isOwnedLibrary else { return }
+        await library.synchronize(forceRetry: true)
+        await waitForLocalProjection()
     }
 
     // MARK: 删除卡片功能
@@ -374,8 +365,7 @@ class HomeCardsManager: ObservableObject {
                             )
                         }
                         print("置顶状态切换成功: cardId=\(cardId), isPinned=\(updatedCard.isPinned ?? false)")
-                        // 刷新Notes列表
-                        self?.loadUserCards(refresh: true)
+                        // recordMetadata publishes the new pin order to the local library.
                         completion(.success(true))
                     } else {
                         completion(.failure(.serverError(500, response.message)))

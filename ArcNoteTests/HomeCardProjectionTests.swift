@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import CoreFlow
 @testable import ArcNote
@@ -5,6 +6,36 @@ import XCTest
 @MainActor
 final class HomeCardProjectionTests: XCTestCase {
     private let scope = NoteStoreScope(actorID: "alice", environmentID: "local")
+
+    func testHomeReentryAndSortAreLocalEvenWhenCloudIsAvailable() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let transport = HomeSyncCounter(scope: scope)
+        let library = NoteLibraryStore(rootURL: root, service: { _ in transport })
+        await library.configure(scope: scope, cloudEnabled: false)
+        _ = try await library.save(identifier: nil, createID: "one", body: .init(content: "saved"), scope: scope)
+        await library.configure(scope: scope, cloudEnabled: true)
+        let manager = HomeCardsManager(library: library)
+        manager.loadUserCards()
+        await manager.waitForLocalProjection()
+        XCTAssertEqual(manager.cards.map(\.content), ["saved"])
+        var loading: [Bool] = []
+        let subscription = manager.$isLoading.dropFirst().sink { loading.append($0) }
+        defer { subscription.cancel() }
+        for _ in 0..<10 { manager.loadUserCards() }
+        manager.loadUserCards(sortBy: "created_at", sortOrder: "asc")
+        await manager.waitForLocalProjection()
+        let reads = await transport.manifests
+        XCTAssertEqual(reads, 0, "Opening or sorting Home must not request a sync")
+        XCTAssertFalse(loading.contains(true), "A warm list stays visible without a loader")
+        XCTAssertFalse(manager.hasMoreData)
+        await manager.refreshCards()
+        let afterPull = await transport.manifests
+        XCTAssertEqual(afterPull, 1, "An explicit pull waits for one sync attempt")
+        XCTAssertEqual(manager.cards.map(\.content), ["saved"])
+        XCTAssertFalse(loading.contains(true))
+        await library.configure(scope: nil, cloudEnabled: false)
+    }
 
     func testNoPreviewForUnreadableCleanCopiesAndNoLossOfOfflineWork() async {
         let worker = HomeCardProjectionWorker()
@@ -228,6 +259,20 @@ private actor ProjectionGate {
     }
     func waitUntilEntered() async { while !entered { await Task.yield() } }
     func open() { continuation?.resume(); continuation = nil }
+}
+
+private actor HomeSyncCounter: NoteSyncServing {
+    let scope: NoteStoreScope
+    private(set) var manifests = 0
+    init(scope: NoteStoreScope) { self.scope = scope }
+    func manifest() async throws -> NoteSyncManifest {
+        manifests += 1
+        throw NoteSyncFailure.notReady
+    }
+    func detail(assetID: String) async throws -> NoteRemoteSnapshot { throw NoteSyncFailure.notReady }
+    func send(_ operation: NotePendingOperation) async throws -> NoteSyncReceipt { throw NoteSyncFailure.notReady }
+    func upload(_ attachment: NoteLocalAttachment, data: Data) async throws -> NoteSyncUploadReceipt { throw NoteSyncFailure.notReady }
+    func downloadAttachment(assetID: String, mediaRef: String) async throws -> NoteSyncDownloadedAttachment { throw NoteSyncFailure.notReady }
 }
 
 struct HomeOfflineTransport: NoteSyncServing {
