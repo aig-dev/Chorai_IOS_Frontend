@@ -26,9 +26,10 @@ struct NetworkCoreOnboardingService: @MainActor OnboardingGuideServing {
 
     func respond(
         sessionID: String,
+        expectedState: String,
         input: OnboardingGuideInput
     ) -> AnyPublisher<OnboardingGuideSession, OnboardingGuideError> {
-        unwrap(network.respondToOnboarding(sessionID: sessionID, input: input))
+        unwrap(network.respondToOnboarding(sessionID: sessionID, expectedState: expectedState, input: input))
     }
 
     func complete(
@@ -76,7 +77,15 @@ struct NetworkCoreOnboardingService: @MainActor OnboardingGuideServing {
                 return .timeout
             }
             return .offline
-        case .serverError, .api, .forbidden, .notFound:
+        case .notFound:
+            return .stale
+        case .serverError(let status, _), .api(let status, _, _, _):
+            switch status {
+            case 400, 422: return .rejected
+            case 404, 409: return .stale
+            default: return .server
+            }
+        case .forbidden:
             return .server
         case .invalidURL, .noData, .unknown:
             return .unknown

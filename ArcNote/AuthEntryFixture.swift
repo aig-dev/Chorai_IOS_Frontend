@@ -152,6 +152,14 @@ private final class AuthEntryFixtureService: ObservableObject {
         idempotencyKey: String?
     ) -> AnyPublisher<AuthResponse, NetworkError> {
         let requiresCode = AuthAccessPair.isRequiredForSignup(mode: signupMode)
+        if username == "TakenUser" {
+            let payload = APIErrorPayload(code: "CONFLICT", message: nil, field: .username)
+            return response(.failure(.api(statusCode: 409, code: payload.code, message: nil,
+                                          details: .init(payload: payload))))
+        }
+        if requiresCode, accessCode == AuthEntryFixturePreflight.expiredAfterPreflight {
+            return response(.failure(.api(statusCode: 403, code: "PRODUCT_ACCESS_REQUIRED", message: nil)))
+        }
         let valid = requiresCode
             ? accessCode == AuthEntryFixturePreflight.acceptedCode && idempotencyKey?.isEmpty == false
             : accessCode == nil && idempotencyKey == nil
@@ -211,9 +219,10 @@ private final class AuthEntryFixtureService: ObservableObject {
 
 private struct AuthEntryFixturePreflight: AccessCodePreflighting {
     static let acceptedCode = "UI-TEST-BETA"
+    static let expiredAfterPreflight = "UI-TEST-EXPIRED"
 
     func preflight(accessCode: String) async throws -> AccessCodePreflightResult {
-        AccessCodePreflightResult(available: accessCode == Self.acceptedCode)
+        AccessCodePreflightResult(available: [Self.acceptedCode, Self.expiredAfterPreflight].contains(accessCode))
     }
 }
 

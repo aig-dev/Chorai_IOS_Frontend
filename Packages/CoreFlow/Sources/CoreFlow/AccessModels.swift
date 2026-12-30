@@ -86,6 +86,10 @@ public struct AccessCodePreflightResult: Codable, Equatable, Sendable {
     }
 }
 
+public enum AccessClaimError: Error, Equatable, Sendable {
+    case rateLimited(retryAfterSeconds: Int?)
+}
+
 public enum AccessCodePreflightError: Error, Equatable, Sendable {
     case invalid
     case rateLimited(retryAfterSeconds: Int?)
@@ -100,8 +104,9 @@ public enum AccessCodePreflightError: Error, Equatable, Sendable {
            errorCode == "PRODUCT_ACCESS_CODE_INVALID" {
             return .invalid
         }
+        // A proxy can return just the status and Retry-After, without a body.
         if statusCode == 429,
-           errorCode == "RATE_LIMIT_EXCEEDED" {
+           errorCode == "RATE_LIMIT_EXCEEDED" || errorCode == nil {
             let retry = retryAfterSeconds.flatMap { $0 > 0 ? $0 : nil }
             return .rateLimited(retryAfterSeconds: retry)
         }

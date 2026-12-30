@@ -41,7 +41,18 @@ private final class SignUpFormState: ObservableObject {
     struct StepError {
         let step: RegistrationDraft.Step
         let message: String
-        var recoverCode = false
+        let field: RegistrationField?
+
+        var recovery: (title: String, identifier: String)? {
+            switch field {
+            case .verificationCode: ("Back to email code", "signup.recover-code")
+            case .accessCode: ("Change Product Access Code", "signup.recover-access")
+            case .username: ("Edit username", "signup.recover-username")
+            case .email: ("Change email", "signup.recover-email")
+            case .password: ("Edit password", "signup.recover-password")
+            case .referralCode, nil: nil
+            }
+        }
     }
 
     @Published var draft: RegistrationDraft
@@ -59,13 +70,17 @@ struct SignUpView: View {
     private typealias PendingRequest = SignUpFormState.PendingRequest
     private typealias StepError = SignUpFormState.StepError
 
-    @Environment(\.signupRequiresCode) private var signupRequiresCode
+    @Environment(\.signupRequiresCode) private var configuredSignupRequiresCode
+    @State private var serverRequiresCode = false
+    @State private var didPrepareAccess = false
+    private var signupRequiresCode: Bool { configuredSignupRequiresCode || serverRequiresCode }
     @Environment(\.authEntryOverrides) private var authEntryOverrides
     @StateObject private var model: SignUpFormState
     @State private var showCode = false
     @State private var showUsername = false
     @State private var showPassword = false
     @State private var showConfirmation = false
+    @State private var editingAccessOn: Step?
     @State private var destination: Destination?
     @State private var legalPage: LegalPage?
     @State private var request: AnyCancellable?
@@ -119,6 +134,8 @@ struct SignUpView: View {
         page(.email)
             .navigationDestination(isPresented: $showCode) { codePage }
             .onAppear {
+                guard !didPrepareAccess else { return }
+                didPrepareAccess = true
                 guard signupRequiresCode else {
                     codeStore.clear()
                     return
@@ -152,7 +169,7 @@ struct SignUpView: View {
             text: fieldBinding(step),
             subtitle: subtitle(step),
             onSubmit: { advance(from: step) },
-            onRecoverCode: returnToCode
+            onRecover: { recover($0, from: step) }
         ) {
             switch step {
             case .email:
@@ -176,6 +193,22 @@ struct SignUpView: View {
         }
         .navigationDestination(isPresented: destinationBinding(.home(step))) {
             TabBarView()
+        }
+        .sheet(isPresented: Binding(
+            get: { editingAccessOn == step },
+            set: { if !$0, editingAccessOn == step { editingAccessOn = nil } }
+        )) {
+            NavigationStack {
+                PrivateBetaEntryView(
+                    preflighter: authEntryOverrides?.preflighter ?? NetworkAccess.shared,
+                    codeStore: codeStore,
+                    onBack: { editingAccessOn = nil },
+                    onVerified: {
+                        editingAccessOn = nil
+                        error = nil
+                    }
+                )
+            }
         }
         .onDisappear {
             if pending?.step == step { cancelRequest() }
@@ -258,8 +291,8 @@ struct SignUpView: View {
         switch step {
         case .email: return "Use your email to get started."
         case .code: return "Enter the code sent to \(draft.email)"
-        case .username: return "Choose a username with at least 2 characters."
-        case .password: return "At least 8 characters, with a letter and a number."
+        case .username: return "Choose a username with 2 to 50 characters."
+        case .password: return RegistrationDraft.passwordRequirements
         case .confirm: return "Enter it once more."
         }
     }
@@ -276,8 +309,8 @@ struct SignUpView: View {
         return Binding(
             get: { draft[keyPath: keyPath] },
             set: {
-                guard draft[keyPath: keyPath] != $0 else { return }
-                if error?.step == step { error = nil }
+                guard !draft[keyPath: keyPath].utf8.elementsEqual($0.utf8) else { return }
+                if error?.step == step, error?.recovery == nil { error = nil }
                 draft[keyPath: keyPath] = $0
             }
         )
@@ -311,7 +344,7 @@ struct SignUpView: View {
                 guard pending == operation else { return }
                 cancelRequest()
                 if case .failure(let failure) = completion {
-                    showError(message(for: failure, sendingCode: true), on: step)
+                    showRegistrationFailure(failure, on: step, sendingCode: true)
                 }
             },
             receiveValue: { response in
@@ -331,7 +364,7 @@ struct SignUpView: View {
 
     private func createAccount() {
         guard pending == nil else { return }
-        guard draft.password == draft.confirmPassword else {
+        guard draft.passwordsMatch else {
             showError("Your passwords don’t match. Try again.", on: .confirm)
             return
         }
@@ -342,16 +375,16 @@ struct SignUpView: View {
 
         let pair = currentAccessPair()
         guard !signupRequiresCode || (pair.code != nil && pair.key != nil) else {
-            showError("Enter a Product Access Code before creating an account.", on: .confirm)
+            showError("Enter a Product Access Code before creating an account.", on: .confirm, field: .accessCode)
             return
         }
 
         let operation = PendingRequest(step: .confirm, loadingTitle: "Creating account…")
         pending = operation
         let publisher = authEntryOverrides?.register(
-            draft.username, draft.email, draft.password, draft.code, pair.code, pair.key
+            draft.trimmedUsername, draft.email, draft.password, draft.code, pair.code, pair.key
         ) ?? AuthManager.shared.register(
-            username: draft.username,
+            username: draft.trimmedUsername,
             email: draft.email,
             password: draft.password,
             verificationCode: draft.code,
@@ -363,7 +396,7 @@ struct SignUpView: View {
                 guard pending == operation else { return }
                 cancelRequest()
                 if case .failure(let failure) = completion {
-                    showError(message(for: failure), on: .confirm, recoverCode: isCodeRejection(failure))
+                    showRegistrationFailure(failure, on: .confirm)
                 }
             },
             receiveValue: { response in
@@ -374,13 +407,20 @@ struct SignUpView: View {
         )
     }
 
-    private func returnToCode() {
-        cancelRequest()
+    private func recover(_ field: RegistrationField, from step: Step) {
+        guard pending == nil else { return }
+        if field == .accessCode {
+            editingAccessOn = step
+            return
+        }
         error = nil
-        draft.code = ""
         showConfirmation = false
+        if field == .password { return }
         showPassword = false
+        if field == .username { return }
         showUsername = false
+        if field == .verificationCode { draft.code = "" }
+        if field == .email { showCode = false }
     }
 
     private func cancelRequest() {
@@ -418,17 +458,24 @@ struct SignUpView: View {
             overrides.onAuthenticated(.signUp)
             return
         }
-        destination = response.data.isNewUser == true ? .interests(step) : .home(step)
+        destination = response.data.isNewUser == true && response.data.user.interestSelectionCompleted != true
+            ? .interests(step) : .home(step)
     }
 
-    private func isCodeRejection(_ error: NetworkError) -> Bool {
-        switch error {
+    private func showRegistrationFailure(_ failure: NetworkError, on step: Step, sendingCode: Bool = false) {
+        let feedback: RegistrationFeedback
+        switch failure {
+        case .api(let status, let code, _, let details):
+            feedback = RegistrationFeedback(status: status, code: code, field: details.field,
+                                            retryAfterSeconds: details.retryAfterSeconds, sendingCode: sendingCode)
         case .serverError(let status, _):
-            return AuthenticationErrorPresentation.registrationRejectsCode(statusCode: status, errorCode: nil)
-        case .api(let status, let code, _, _):
-            return AuthenticationErrorPresentation.registrationRejectsCode(statusCode: status, errorCode: code)
-        default: return false
+            feedback = RegistrationFeedback(status: status, code: nil, sendingCode: sendingCode)
+        default:
+            showError(message(for: failure, sendingCode: sendingCode), on: step)
+            return
         }
+        if feedback.field == .accessCode { serverRequiresCode = true }
+        showError(feedback.message, on: step, field: feedback.field)
     }
 
     private func message(for error: NetworkError, sendingCode: Bool = false) -> String {
@@ -448,8 +495,8 @@ struct SignUpView: View {
         }
     }
 
-    private func showError(_ message: String, on step: Step, recoverCode: Bool = false) {
-        error = StepError(step: step, message: message, recoverCode: recoverCode)
+    private func showError(_ message: String, on step: Step, field: RegistrationField? = nil) {
+        error = StepError(step: step, message: message, field: field)
     }
 
     private func signInWithGoogle() {
@@ -572,7 +619,7 @@ struct SignUpView: View {
 
     private func showMissingProviderAccessCode() {
         cancelRequest()
-        showError("Enter a Product Access Code before creating an account.", on: .email)
+        showError("Enter a Product Access Code before creating an account.", on: .email, field: .accessCode)
     }
 
     private func finishProviderRequest(
@@ -584,7 +631,18 @@ struct SignUpView: View {
                 guard pending == operation else { return }
                 cancelRequest()
                 if case .failure(let failure) = completion {
-                    showError(message(for: failure), on: .email)
+                    if case .api(let status, let code, _, let details) = failure,
+                       status == 429 || code?.uppercased() == "RATE_LIMIT_EXCEEDED" {
+                        showError(AuthenticationErrorPresentation.signInMessage(
+                            statusCode: status, errorCode: code, retryAfterSeconds: details.retryAfterSeconds
+                        ), on: .email)
+                    } else if case .api(_, let code, _, let details) = failure,
+                       code == "PRODUCT_ACCESS_REQUIRED" || details.field == .accessCode {
+                        serverRequiresCode = true
+                        showError("Check your Product Access Code and try signing in again.", on: .email, field: .accessCode)
+                    } else {
+                        showError(message(for: failure), on: .email)
+                    }
                 }
             },
             receiveValue: { response in
@@ -604,7 +662,7 @@ private struct SignUpStepPage<Extras: View, Footer: View>: View {
     @Binding var text: String
     let subtitle: String
     let onSubmit: () -> Void
-    let onRecoverCode: () -> Void
+    let onRecover: (RegistrationField) -> Void
     @ViewBuilder let extras: () -> Extras
     @ViewBuilder let footer: () -> Footer
 
@@ -616,7 +674,10 @@ private struct SignUpStepPage<Extras: View, Footer: View>: View {
 
     private var isPassword: Bool { step == .password || step == .confirm }
     private var busy: Bool { model.pending?.step == step }
-    private var enabled: Bool { model.pending == nil && model.draft.canContinue(step) }
+    private var enabled: Bool {
+        model.pending == nil && model.draft.canContinue(step)
+            && !(step == .confirm && stepError?.recovery != nil)
+    }
     private var stepError: SignUpFormState.StepError? {
         model.error?.step == step ? model.error : nil
     }
@@ -672,6 +733,20 @@ private struct SignUpStepPage<Extras: View, Footer: View>: View {
                         input
                             .padding(.top, inputSpacing(in: geometry.size.height))
                             .padding(.bottom, step == .email ? 12 : 24)
+                        if step == .password, !text.isEmpty, let issue = model.draft.passwordIssue {
+                            Text(issue)
+                                .font(.footnote)
+                                .foregroundStyle(Color.red)
+                                .multilineTextAlignment(.center)
+                                .padding(.bottom, 20)
+                        }
+                        if step == .username, !text.isEmpty, let issue = model.draft.usernameIssue {
+                            Text(issue)
+                                .font(.footnote)
+                                .foregroundStyle(Color.red)
+                                .multilineTextAlignment(.center)
+                                .padding(.bottom, 20)
+                        }
                         if let stepError {
                             VStack(spacing: 4) {
                                 Text(stepError.message)
@@ -680,11 +755,11 @@ private struct SignUpStepPage<Extras: View, Footer: View>: View {
                                     .multilineTextAlignment(.center)
                                     .accessibilityIdentifier("signup.error")
 
-                                if stepError.recoverCode {
-                                    Button("Back to email code", action: onRecoverCode)
+                                if let recovery = stepError.recovery, let field = stepError.field {
+                                    Button(recovery.title) { onRecover(field) }
                                         .font(.footnote.weight(.semibold))
                                         .frame(minHeight: 44)
-                                        .accessibilityIdentifier("signup.recover-code")
+                                        .accessibilityIdentifier(recovery.identifier)
                                 }
                             }
                             .id("signup.error")

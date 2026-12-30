@@ -87,6 +87,18 @@ final class AccessModelsTests: XCTestCase {
     func testAccessCodePreflightErrorClassifiesOnlyExactWireContracts() {
         XCTAssertEqual(
             AccessCodePreflightError.classify(
+                statusCode: 429,
+                errorCode: nil,
+                retryAfterSeconds: 1
+            ),
+            .rateLimited(retryAfterSeconds: 1)
+        )
+        XCTAssertEqual(
+            AuthenticationErrorPresentation.accessRateLimitMessage(retryAfterSeconds: 1),
+            "Too many checks. Try again in 1 second."
+        )
+        XCTAssertEqual(
+            AccessCodePreflightError.classify(
                 statusCode: 403,
                 errorCode: "PRODUCT_ACCESS_CODE_INVALID",
                 retryAfterSeconds: nil

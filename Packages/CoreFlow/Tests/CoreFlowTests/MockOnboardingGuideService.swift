@@ -13,6 +13,7 @@ final class MockOnboardingGuideService: OnboardingGuideServing {
     private(set) var startFlowVersions: [Int] = []
     private(set) var currentRequestCount = 0
     private(set) var responses: [(sessionID: String, input: OnboardingGuideInput)] = []
+    private(set) var expectedStates: [String] = []
     private(set) var completedSessionIDs: [String] = []
     private(set) var skippedSessionIDs: [String] = []
 
@@ -33,8 +34,10 @@ final class MockOnboardingGuideService: OnboardingGuideServing {
 
     func respond(
         sessionID: String,
+        expectedState: String,
         input: OnboardingGuideInput
     ) -> AnyPublisher<OnboardingGuideSession, OnboardingGuideError> {
+        expectedStates.append(expectedState)
         responses.append((sessionID, input))
         return pop(&respondResults).publisher.eraseToAnyPublisher()
     }
@@ -120,6 +123,7 @@ final class DeferredOnboardingGuideService: OnboardingGuideServing {
 
     func respond(
         sessionID: String,
+        expectedState: String,
         input: OnboardingGuideInput
     ) -> AnyPublisher<OnboardingGuideSession, OnboardingGuideError> {
         responses.append((sessionID, input))

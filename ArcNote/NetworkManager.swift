@@ -344,7 +344,8 @@ final class NetworkManager: ObservableObject, Sendable {
         switch response.result {
         case .success(let data):
             if isCredentialExchange, let api = APIErrorPayload.decode(from: data, statusCode: status) {
-                return (.failure(.api(statusCode: status ?? 200, code: api.code, message: api.message, sparkOutcome: api.sparkOutcome)), nil)
+                return (.failure(.api(statusCode: status ?? 200, code: api.code, message: api.message,
+                                      details: .init(payload: api))), nil)
             }
             do { return (.success(try JSONDecoder().decode(type, from: data)), nil) }
             catch { return (.failure(.decodingError), nil) }
@@ -354,8 +355,11 @@ final class NetworkManager: ObservableObject, Sendable {
             let mapped: NetworkError
             if status == 401 && !isCredentialExchange {
                 mapped = .unauthorized
-            } else if let status, (400...599).contains(status), isCredentialExchange || api != nil {
-                mapped = .api(statusCode: status, code: api?.code, message: api?.message ?? message, sparkOutcome: api?.sparkOutcome)
+            } else if let status, (400...599).contains(status),
+                      isCredentialExchange || api != nil ||
+                      (status == 429 && (type == SendVerificationCodeResponse.self || type == ClaimResponse.self)) {
+                let details = APIErrorDetails(payload: api, retryAfterSeconds: response.response.flatMap(Self.positiveRetryAfter))
+                mapped = .api(statusCode: status, code: api?.code, message: api?.message ?? message, details: details)
             } else {
                 mapped = self.handleError(error, response: response.response)
             }
@@ -451,7 +455,7 @@ final class NetworkManager: ObservableObject, Sendable {
                                         statusCode: statusCode,
                                         code: apiError.code,
                                         message: apiError.message,
-                                        sparkOutcome: apiError.sparkOutcome
+                                        details: .init(payload: apiError)
                                     )
                                 )
                             )
@@ -852,7 +856,7 @@ extension NetworkManager {
         )
     }
 
-    private static func positiveRetryAfter(
+    nonisolated private static func positiveRetryAfter(
         _ response: HTTPURLResponse
     ) -> Int? {
         guard let rawValue = response.value(
@@ -1358,32 +1362,37 @@ extension NetworkManager {
 
     // MARK: - 获取兴趣类别
     func getInterests(
-        presentsError: Bool = true
+        presentsError: Bool = true,
+        admission: (@MainActor @Sendable () -> Bool)? = nil
     ) -> AnyPublisher<InterestsResponse, NetworkError> {
         return self.request(
             endpoint: "/api/v1/profile/interests/options",
             method: .get,
             responseType: InterestsResponse.self,
-            presentsError: presentsError
+            presentsError: presentsError,
+            admission: admission
         )
     }
 
     // MARK: - 获取当前用户兴趣
     func getUserInterests(
-        presentsError: Bool = true
+        presentsError: Bool = true,
+        admission: (@MainActor @Sendable () -> Bool)? = nil
     ) -> AnyPublisher<SaveUserInterestsResponse, NetworkError> {
         self.request(
             endpoint: "/api/v1/profile/interests",
             method: .get,
             responseType: SaveUserInterestsResponse.self,
-            presentsError: presentsError
+            presentsError: presentsError,
+            admission: admission
         )
     }
 
     // MARK: - 保存用户兴趣
     func saveUserInterests(
         request: SaveUserInterestsRequest,
-        presentsError: Bool = true
+        presentsError: Bool = true,
+        admission: (@MainActor @Sendable () -> Bool)? = nil
     ) -> AnyPublisher<SaveUserInterestsResponse, NetworkError> {
         let parameters: Parameters = [
             "domains": request.domains
@@ -1394,7 +1403,8 @@ extension NetworkManager {
             method: .put,
             parameters: parameters,
             responseType: SaveUserInterestsResponse.self,
-            presentsError: presentsError
+            presentsError: presentsError,
+            admission: admission
         )
     }
 
@@ -2932,13 +2942,16 @@ extension NetworkManager {
 
     func respondToOnboarding(
         sessionID: String,
+        expectedState: String,
         input: OnboardingGuideInput
     ) -> AnyPublisher<NetworkResponse<OnboardingGuideSession>, NetworkError> {
         do {
+            var parameters = try encodedParameters(input)
+            parameters["expected_state"] = expectedState
             return request(
                 endpoint: "/api/v1/onboarding/sessions/\(sessionID)/respond",
                 method: .post,
-                parameters: try encodedParameters(input),
+                parameters: parameters,
                 responseType: NetworkResponse<OnboardingGuideSession>.self,
                 presentsError: false
             )

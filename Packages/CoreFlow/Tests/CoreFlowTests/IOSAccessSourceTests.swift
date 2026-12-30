@@ -2,6 +2,51 @@ import Foundation
 import XCTest
 
 final class IOSAccessSourceTests: XCTestCase {
+    func testCompletedInterestsOnAnotherClientSupersedeAnUnopenedRegistrationPicker() throws {
+        let auth = try source("ArcNote/AuthManager.swift")
+        XCTAssertTrue(auth.contains("userData.user.interestSelectionCompleted != true"))
+        XCTAssertTrue(auth.contains("self.registrationInterests == nil, data.user.interestSelectionCompleted == true"))
+    }
+
+    func testRegistrationDraftSurvivesTemporaryProductReverificationButNotAccountChanges() throws {
+        let manager = try source("ArcNote/AuthManager.swift")
+        let registration = try source("ArcNote/ChooseInterestsView.swift")
+        XCTAssertTrue(manager.contains("func registrationInterestStore() -> InterestSelectionStore"))
+        XCTAssertTrue(manager.contains("registrationInterests = nil\n            backgroundGeneration.replace"))
+        XCTAssertTrue(manager.contains("func completeInterestSelection() {\n        registrationInterests = nil"))
+        XCTAssertTrue(registration.contains("AuthManager.shared.registrationInterestStore()"))
+        XCTAssertTrue(registration.contains("finishIfNeeded(store.phase)"))
+    }
+
+    func testSignupCanCorrectARequiredCodeWhenTheServerOverridesTheLocalAccessMode() throws {
+        let signup = try source("ArcNote/SignUpView.swift")
+        XCTAssertTrue(signup.contains("configuredSignupRequiresCode || serverRequiresCode"))
+        XCTAssertTrue(signup.contains("if feedback.field == .accessCode { serverRequiresCode = true }"))
+        XCTAssertTrue(signup.contains(#"code == "PRODUCT_ACCESS_REQUIRED" || details.field == .accessCode"#))
+        XCTAssertFalse(signup.contains("feedback.field == .accessCode && !signupRequiresCode ? nil"))
+    }
+
+    func testInterestCallsCannotBorrowTheNextAccountsCredentials() throws {
+        let service = try source("ArcNote/CoreFlow/NetworkCoreInterestSelectionService.swift")
+        XCTAssertTrue(service.contains("network.captureSessionCheck()"))
+        XCTAssertEqual(service.components(separatedBy: "admission: isCurrentSession").count - 1, 3)
+    }
+
+    func testTheGlobalGuideStartsWhenTheVerifiedAccountActuallyGetsProductAccess() throws {
+        let rail = try source("ArcNote/CoreFlow/MergeTaskRail.swift")
+        XCTAssertTrue(rail.contains("authManager.canEnterProduct ? authManager.currentUser?.id : nil"))
+        XCTAssertTrue(rail.contains(".onChange(of: authManager.canEnterProduct)"))
+        let signup = try source("ArcNote/SignUpView.swift")
+        XCTAssertTrue(signup.contains("guard draft.passwordsMatch"))
+        XCTAssertTrue(signup.contains("draft[keyPath: keyPath].utf8.elementsEqual"))
+    }
+
+    func testInterestServiceHonorsNegativeConfirmationAndCancellationBeforeStartingRequests() throws {
+        let service = try source("ArcNote/CoreFlow/NetworkCoreInterestSelectionService.swift")
+        XCTAssertTrue(service.contains("response.data.interestSelectionCompleted != false"))
+        XCTAssertTrue(service.contains("try Task.checkCancellation()"))
+    }
+
     func testContentViewGatesEveryAuthenticatedSessionBeforeProduct() throws {
         let source = try source("ArcNote/ContentView.swift")
 
@@ -173,6 +218,30 @@ final class IOSAccessSourceTests: XCTestCase {
         XCTAssertTrue(app.contains("CHORAI_PRIVATE_BETA_PREFLIGHT_FIXTURE"))
         XCTAssertTrue(app.contains("PrivateBetaPreflightFixture"))
         XCTAssertTrue(app.contains("PrivateBetaCodeStoreFixture"))
+    }
+
+    func testFederatedAndAccessRequestsPreserveServerRetryDelay() throws {
+        let signIn = try source("ArcNote/SignInView.swift")
+        let signup = try source("ArcNote/SignUpView.swift")
+        let provider = try XCTUnwrap(signup.components(separatedBy: "private func finishProviderRequest(").dropFirst().first)
+        let claim = try source("ArcNote/KeychainStore.swift")
+        XCTAssertTrue(signIn.contains("retryAfterSeconds: details.retryAfterSeconds"))
+        XCTAssertTrue(provider.contains("retryAfterSeconds: details.retryAfterSeconds"))
+        XCTAssertTrue(claim.contains("AccessClaimError.rateLimited(retryAfterSeconds: details.retryAfterSeconds)"))
+    }
+
+    func testRegistrationRecoveryUsesTheExistingDraftAndPreflight() throws {
+        let signup = try source("ArcNote/SignUpView.swift")
+        let gate = try source("ArcNote/AccessGateView.swift")
+        let network = try source("ArcNote/NetworkManager.swift")
+        XCTAssertTrue(signup.contains("model.draft.passwordIssue"))
+        XCTAssertTrue(signup.contains("username: draft.trimmedUsername"))
+        XCTAssertTrue(signup.contains("RegistrationFeedback(status: status, code: code, field: details.field"))
+        XCTAssertTrue(signup.contains("retryAfterSeconds: details.retryAfterSeconds"))
+        XCTAssertTrue(signup.contains("if field == .verificationCode { draft.code = \"\" }"))
+        XCTAssertTrue(signup.contains("PrivateBetaEntryView("))
+        XCTAssertTrue(gate.contains("if let onVerified"))
+        XCTAssertTrue(network.contains("retryAfterSeconds: response.response.flatMap(Self.positiveRetryAfter)"))
     }
 
     func testNativeContextualTipsHaveNoAcknowledgementControls() throws {

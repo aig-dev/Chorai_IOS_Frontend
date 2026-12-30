@@ -23,7 +23,10 @@ final class SparkContinuationSourceContractTests: XCTestCase {
         XCTAssertTrue(popup.contains("isEnabled: isSparkEnabled"))
         XCTAssertTrue(popup.contains("onSpark()"))
         XCTAssertTrue(
-            continuation.contains("onSpark: store.sparkCurrentDeeper"),
+            continuation.contains("onSpark: sparkDeeper")
+                && continuation.contains("pendingDeeperParent = store.activeActivityID")
+                && continuation.contains("store.sparkCurrentDeeper()")
+                && continuation.contains("$0.parentActivityID == parent"),
             "Spark results must continue through the current session store"
         )
         XCTAssertTrue(

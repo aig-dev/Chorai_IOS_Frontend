@@ -125,6 +125,7 @@ struct ContentView: View {
                 NavigationStack {
                     ChooseInterestsView(onComplete: authManager.completeInterestSelection)
                 }
+                .id(authManager.currentUser?.id)
             } else {
                 TabBarView(pendingNoteLink: $pendingNoteLink)
                     .id(authManager.currentNoteScope)

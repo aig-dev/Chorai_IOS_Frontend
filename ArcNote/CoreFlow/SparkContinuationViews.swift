@@ -17,6 +17,8 @@ struct SparkContinuationView: View {
     @State private var showDetail = false
     @State private var showAuthor = false
     @State private var presentationRevision = 0
+    @State private var pendingDeeperParent: String?
+    @State private var pendingHistorySelection: String?
     @State private var showsOfflineFixtureNotice = false
 #if DEBUG
     private var usesOfflineFixture = false
@@ -24,6 +26,7 @@ struct SparkContinuationView: View {
 
     private let actorID: String
     private let rootCardID: String
+    private var onUnavailableRoot: (@MainActor () -> Void)?
     private let onboardingStore: OnboardingGuideStore?
     private let contextualTipStore: ContextualGuideTipStore?
 
@@ -31,10 +34,12 @@ struct SparkContinuationView: View {
         cardID: String,
         actorID: String,
         onboardingStore: OnboardingGuideStore? = nil,
-        contextualTipStore: ContextualGuideTipStore? = nil
+        contextualTipStore: ContextualGuideTipStore? = nil,
+        onUnavailableRoot: (@MainActor () -> Void)? = nil
     ) {
         self.actorID = actorID
         self.rootCardID = cardID
+        self.onUnavailableRoot = onUnavailableRoot
         self.onboardingStore = onboardingStore
         self.contextualTipStore = contextualTipStore
         _likeStore = StateObject(wrappedValue: CardLikeStore(
@@ -130,6 +135,9 @@ struct SparkContinuationView: View {
                                 openDetail(rootCardID)
                             },
                             onSelect: { nodeID in
+                                guard nodeID != store.activeActivityID, !store.isInteractionLocked else { return }
+                                pendingHistorySelection = nodeID
+                                pendingDeeperParent = nil
                                 dismissSparkFavoriteTipIfVisible()
                                 store.selectNode(activityID: nodeID)
                             }
@@ -173,7 +181,7 @@ struct SparkContinuationView: View {
             if let result = store.currentResult {
                 Button {
                     dismissSparkFavoriteTipIfVisible()
-                    store.sparkCurrentDeeper()
+                    sparkDeeper()
                 } label: {
                     HStack(spacing: 12) {
                         Label("Continue Spark", systemImage: "sparkles")
@@ -208,7 +216,7 @@ struct SparkContinuationView: View {
             cardData: currentMenuCard,
             isOwnCard: menuCardIsOwned,
             isSparkEnabled: store.phase == .loaded,
-            onSpark: store.sparkCurrentDeeper,
+            onSpark: sparkDeeper,
             onRouteDismissed: { dismissal in
                 if case .editor(let cardID) = dismissal.route {
                     store.refreshOwnedCardAfterEditing(cardID: cardID)
@@ -244,6 +252,7 @@ struct SparkContinuationView: View {
         }
         .aiProcessingSheet(consent)
         .task {
+            store.onUnavailableRoot = onUnavailableRoot
             if allowsNetworkNavigation {
                 let flow = consent
                 store.requestAIProcessing = { [weak flow] completion in
@@ -283,7 +292,15 @@ struct SparkContinuationView: View {
             likeStore.applyCommitted(state)
         }
         .onChange(of: store.activeActivityID) { activityID in
-            guard activityID != nil else { return }
+            guard let activityID else { return }
+            if pendingHistorySelection == activityID {
+                pendingHistorySelection = nil
+                onboardingStore?.activate("spark.history_node_selected")
+            } else if let parent = pendingDeeperParent,
+                      store.chain.contains(where: { $0.activityID == activityID && $0.parentActivityID == parent }) {
+                pendingDeeperParent = nil
+                onboardingStore?.activate("spark.result_sparked")
+            }
             onboardingStore?.receive(.sparkStarted(assetID: rootCardID))
         }
         .onChange(of: store.phase) { phase in
@@ -307,12 +324,20 @@ struct SparkContinuationView: View {
         ChoraiBackground()
     }
 
+    private func sparkDeeper() {
+        guard store.phase == .loaded, !store.isInteractionLocked else { return }
+        pendingHistorySelection = nil
+        pendingDeeperParent = store.activeActivityID
+        store.sparkCurrentDeeper()
+    }
+
     private var header: some View {
         ZStack {
             Text("Spark").font(.headline).foregroundStyle(.primary)
             HStack {
                 Button {
                     dismissSparkFavoriteTipIfVisible()
+                    onboardingStore?.activate("spark.exit_home")
                     dismiss()
                 } label: {
                     Image(systemName: "chevron.left")
@@ -345,7 +370,7 @@ struct SparkContinuationView: View {
                 isOwnCard: card.isOwner || card.author?.id == actorID,
                 isSparkEnabled: store.phase == .loaded,
                 onPrepare: { openMenu(card) },
-                onSpark: store.sparkCurrentDeeper
+                onSpark: sparkDeeper
             ) {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44)
             }
@@ -497,7 +522,7 @@ struct SparkContinuationView: View {
                         },
                         onSparkDeeper: {
                             dismissSparkFavoriteTipIfVisible()
-                            store.sparkCurrentDeeper()
+                            sparkDeeper()
                         },
                         onOpenCard: {
                             dismissSparkFavoriteTipIfVisible()

@@ -202,7 +202,10 @@ struct ExploreView: View {
             if isSearchMode { Button("Cancel", action: cancelSearch) }
             else {
                 HStack(spacing: 12) {
-                    Button { gridMode.toggle() } label: {
+                    Button {
+                        gridMode.toggle()
+                        onboardingStore?.activate("explore.view_toggled")
+                    } label: {
                         Image(systemName: gridMode ? "rectangle.portrait" : "square.grid.2x2")
                             .font(.system(size: 20))
                             .frame(width: 44, height: 44)

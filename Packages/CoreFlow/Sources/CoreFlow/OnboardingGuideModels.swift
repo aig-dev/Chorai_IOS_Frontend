@@ -56,6 +56,28 @@ public struct OnboardingGuideScene: Codable, Equatable, Sendable {
     public let placement: String?
     public let spotlight: Bool
     public let choraMode: String?
+    private struct Metadata: Codable, Equatable, Sendable {
+        let completeOn: [String]
+        enum CodingKeys: String, CodingKey { case completeOn = "complete_on" }
+
+        init(_ events: [String]) { completeOn = events }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            if let event = try? values.decode(String.self, forKey: .completeOn) {
+                completeOn = [event]
+            } else {
+                completeOn = try values.decodeIfPresent([String].self, forKey: .completeOn) ?? []
+            }
+        }
+    }
+    private let meta: Metadata?
+
+    public func acceptsActivation(_ event: String) -> Bool {
+        guard let events = meta?.completeOn else { return false }
+        return events.contains(event) || (events.contains("explore.card_reacted")
+            && ["explore.card_liked", "explore.card_dismissed"].contains(event))
+    }
 
     public init(
         speaker: String,
@@ -68,7 +90,8 @@ public struct OnboardingGuideScene: Codable, Equatable, Sendable {
         targetAnchor: String?,
         placement: String?,
         spotlight: Bool,
-        choraMode: String?
+        choraMode: String?,
+        completeOn: [String] = []
     ) {
         self.speaker = speaker
         self.text = text
@@ -81,10 +104,11 @@ public struct OnboardingGuideScene: Codable, Equatable, Sendable {
         self.placement = placement
         self.spotlight = spotlight
         self.choraMode = choraMode
+        self.meta = completeOn.isEmpty ? nil : Metadata(completeOn)
     }
 
     enum CodingKeys: String, CodingKey {
-        case speaker, text
+        case speaker, text, meta
         case inputMode = "input_mode"
         case choices
         case canSkip = "can_skip"
@@ -111,6 +135,7 @@ public struct OnboardingGuideScene: Codable, Equatable, Sendable {
         placement = try container.decodeIfPresent(String.self, forKey: .placement)
         spotlight = try container.decodeIfPresent(Bool.self, forKey: .spotlight) ?? false
         choraMode = try container.decodeIfPresent(String.self, forKey: .choraMode)
+        meta = try container.decodeIfPresent(Metadata.self, forKey: .meta)
     }
 }
 
@@ -149,6 +174,7 @@ public struct OnboardingGuideSession: Codable, Equatable, Sendable {
 public enum OnboardingGuideInput: Equatable, Sendable {
     case text(String)
     case choice(String)
+    case skip
 }
 
 extension OnboardingGuideInput: Encodable {
@@ -161,6 +187,8 @@ extension OnboardingGuideInput: Encodable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
+        case .skip:
+            try container.encode("skip", forKey: .inputType)
         case .text(let text):
             try container.encode("text", forKey: .inputType)
             try container.encode(text, forKey: .text)
@@ -176,6 +204,8 @@ public enum OnboardingGuideError: Error, Equatable, Sendable {
     case offline
     case timeout
     case decoding
+    case rejected
+    case stale
     case server
     case unknown
 }
@@ -186,6 +216,7 @@ public protocol OnboardingGuideServing {
     func current() -> AnyPublisher<OnboardingGuideSession, OnboardingGuideError>
     func respond(
         sessionID: String,
+        expectedState: String,
         input: OnboardingGuideInput
     ) -> AnyPublisher<OnboardingGuideSession, OnboardingGuideError>
     func complete(
@@ -197,6 +228,8 @@ public protocol OnboardingGuideServing {
 }
 
 public enum OnboardingGuideEvidence: Codable, Equatable, Sendable {
+    case sceneResponse(state: String, choiceID: String?)
+    case skipSession
     case noteCreated(cardID: String, content: String)
     case deepenChoice(id: String)
     case flowViewed
@@ -245,6 +278,16 @@ public struct OnboardingGuideNavigationDirective: Equatable, Sendable {
     }
 
     public static func forState(_ state: String) -> Self? {
+        if state.hasPrefix("explore_") || state.hasPrefix("spark_") {
+            return Self(destination: .flow)
+        }
+        if state.hasPrefix("library_") || state.hasPrefix("editor_") || state.hasPrefix("merge_") {
+            return Self(
+                destination: .library,
+                clearsNavigationPath: state == "library_memory",
+                recordsLibraryViewedOnInitialLoad: state == "library_memory"
+            )
+        }
         switch state {
         case "elicit_signal":
             return Self(destination: .library)
@@ -276,7 +319,7 @@ public enum OnboardingGuideLibraryVisibilityPolicy {
         isLibrarySurfaceVisible: Bool,
         isLibraryCovered: Bool
     ) -> Bool {
-        onboardingState == "product_library_intro"
+        (onboardingState == "product_library_intro" || onboardingState == "library_memory")
             && isLibrarySelected
             && isLibrarySurfaceVisible
             && !isLibraryCovered
@@ -302,17 +345,21 @@ public enum OnboardingSparkContinuationPolicy {
     private static let resumeStates = Set([
         "product_spark_results",
         "product_save_material",
+        "spark_again", "spark_chain", "spark_save_result", "spark_second_chain",
+        "spark_history_node", "spark_exit_home",
     ])
+
+    public static func shouldRememberRoot(for state: String?) -> Bool {
+        resumeStates.contains(state ?? "") || state == "product_explore_card"
+            || state == "product_spark_intro" || state == "spark_start"
+    }
 
     public static func requestedRootSourceAssetID(
         onboardingState: String?,
         proposedCardID: String,
         resumeRootSourceAssetID: String?
     ) -> String? {
-        if resumeStates.contains(onboardingState ?? "") {
-            return normalized(resumeRootSourceAssetID)
-        }
-        if onboardingState == "product_spark_intro",
+        if shouldRememberRoot(for: onboardingState),
            let resumeRootSourceAssetID = normalized(resumeRootSourceAssetID) {
             return resumeRootSourceAssetID
         }

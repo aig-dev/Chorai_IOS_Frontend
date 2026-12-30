@@ -49,6 +49,7 @@ public final class SparkSessionStore: ObservableObject {
 
     /// Installed by the live UI. Saved activity reads stay available while AI is off.
     public var requestAIProcessing: ((@escaping @MainActor (Bool) -> Void) -> Void)?
+    public var onUnavailableRoot: (@MainActor () -> Void)?
 
     private let actorID: String
     private let rootSourceAssetID: String
@@ -276,6 +277,7 @@ public final class SparkSessionStore: ObservableObject {
         let visibleID = currentResult?.id
         switch commit {
         case .removed(let cardID):
+            if cardID == rootSourceAssetID { onUnavailableRoot?() }
             results.removeAll { $0.id == cardID }
             if sourceCard?.id == cardID { sourceCard = nil }
             if let visibleID, let index = results.firstIndex(where: { $0.id == visibleID }) {
@@ -957,6 +959,11 @@ public final class SparkSessionStore: ObservableObject {
 
     private func failRootLoad(_ error: CoreSparkError) {
         isInteractionLocked = false
+        // Forget only the onboarding shortcut. Never replay a trigger or
+        // discard a pending paid execution when an operation is uncertain.
+        if error == .notFound || error == .forbidden {
+            onUnavailableRoot?()
+        }
         phase = .failed(Self.message(for: error))
     }
 

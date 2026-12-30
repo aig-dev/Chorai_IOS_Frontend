@@ -123,6 +123,23 @@ final class AccessStoreTests: XCTestCase {
         XCTAssertEqual(store.phase, .required)
     }
 
+    func testRateLimitedClaimKeepsThePendingCodeAndDoesNotAutomaticallyRetry() async {
+        let service = AccessServiceStub()
+        let codes = CodeMemoryStore()
+        codes.save("CRAI-AAAA-BBBB")
+        let store = AccessStore(service: service, codes: codes, hosts: ["chorai.app"])
+        service.claimResult = .failure(AccessClaimError.rateLimited(retryAfterSeconds: 47))
+        await store.claim()
+        XCTAssertEqual(store.phase, .required)
+        XCTAssertEqual(store.message, "Too many checks. Try again in 47 seconds.")
+        XCTAssertEqual(codes.load(), "CRAI-AAAA-BBBB")
+        XCTAssertEqual(service.claimInputs.count, 1)
+        service.claimResult = .failure(AccessClaimError.rateLimited(retryAfterSeconds: nil))
+        await store.claim()
+        XCTAssertEqual(store.message, "Too many checks. Try again shortly.")
+        XCTAssertEqual(service.claimInputs.first?.idempotencyKey, service.claimInputs.last?.idempotencyKey)
+    }
+
     func testClaimFailureKeepsCodeAndReusesAttemptKey() async {
         let service = AccessServiceStub()
         service.claimResult = .failure(AccessStubError.failed)

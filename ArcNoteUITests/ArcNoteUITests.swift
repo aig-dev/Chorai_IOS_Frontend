@@ -8717,7 +8717,7 @@ final class ArcNoteUITests: XCTestCase {
         XCTAssertNil(status.activeSessionID)
     }
 
-    func testActiveWebV2OnboardingIsNotMutatedByIOS() throws {
+    func testActiveWebV2OnboardingContinuesOnlyAfterUserChoice() throws {
         let smoke = try requireFreshSmokeSession()
         let started = try restartSmokeOnboarding(
             token: smoke.token,
@@ -8732,7 +8732,7 @@ final class ArcNoteUITests: XCTestCase {
         waitForSessionPhase("verified", timeout: 30)
         waitForOnboardingAnchor(
             "onboarding.phase",
-            value: "deferred:2",
+            value: "active",
             timeout: 30
         )
         waitForOnboardingAnchor(
@@ -8760,6 +8760,11 @@ final class ArcNoteUITests: XCTestCase {
         XCTAssertEqual(unchanged.flowVersion, 2)
         XCTAssertEqual(unchanged.state, started.state)
         XCTAssertEqual(unchanged.status, "active")
+        tap("onboarding.choice.begin")
+        waitForOnboardingAnchor("onboarding.state", value: "opening_domains", timeout: 15)
+        tap("onboarding.interests.skip")
+        waitForOnboardingAnchor("onboarding.state", value: "explore_card_intro", timeout: 15)
+        XCTAssertEqual(try fetchCurrentSmokeOnboarding(token: smoke.token).sessionID, started.sessionID)
     }
 
     func testSettingsPersonalDataSaveUpdatesGoProfileMe() throws {

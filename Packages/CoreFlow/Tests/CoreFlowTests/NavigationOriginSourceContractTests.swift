@@ -2,6 +2,42 @@ import Foundation
 import XCTest
 
 final class NavigationOriginSourceContractTests: XCTestCase {
+    func testV2ActivationsAreWiredToTheirOwningViewsAndRequestsAreStateBound() throws {
+        let handlers = [
+            "ExploreView": ["explore.view_toggled"],
+            "CoreFlow/FlowViews": ["explore.card_liked"],
+            "CoreFlow/SparkContinuationViews": ["spark.result_sparked", "spark.history_node_selected", "spark.exit_home",
+                                                 ".sparkResultSaved(", ".sparkStarted("],
+            "HomeView": ["library.note_create_started", "library.card_menu_opened", "editor.note_saved"],
+            "NewNoteView": ["editor.atmosphere_opened", "editor.atmosphere_selected"],
+            "CoreFlow/MergeLifecycleViews": ["merge.opened", "merge.card_selected", ".mergeStarted("],
+            "TabBarView": [".flowCardSaved(", ".flowCardDismissed(", ".libraryViewed", "guide.submitInterests([])",
+                           "guide.choose(choice.id)", "guide.skip"],
+            "NetworkManager": [#"parameters["expected_state"] = expectedState"#]
+        ]
+        for (path, actions) in handlers {
+            let view = try source(at: "ArcNote/\(path).swift")
+            for action in actions {
+                XCTAssertTrue(view.contains(action), "Missing \(action) in \(path)")
+            }
+        }
+    }
+
+    func testRegistrationSharesTheResolvedInterestsAndEditorInheritsTheGuideAcrossPresentations() throws {
+        let root = try source(at: "ArcNote/ContentView.swift")
+        let portal = try source(at: "ArcNote/CoreFlow/MergeTaskRail.swift")
+        let home = try source(at: "ArcNote/HomeView.swift")
+        let popup = try source(at: "ArcNote/PopupMenuView.swift")
+        let selection = try source(at: "ArcNote/ChooseInterestsView.swift")
+        XCTAssertTrue(root.contains(".id(authManager.currentUser?.id)"))
+        XCTAssertTrue(selection.contains("onboardingStore?.useRegistrationInterests(domains, actorID: loadedActor)"))
+        XCTAssertTrue(selection.contains("let domains = phase == .saved ? store.selectedDomains : []"))
+        let injection = #".environment(\.cardNavigationOnboardingStore, onboardingStore)"#
+        for source in [portal, home, popup] { XCTAssertTrue(source.contains(injection)) }
+        XCTAssertTrue(home.contains("onFinishCreation: onboardingFinishAction"))
+        XCTAssertTrue(popup.contains("case .editor(let cardID):"))
+    }
+
     func testOnboardingRoutesEachCanonicalTransitionThroughSharedDirective() throws {
         let tabBar = try source(at: "ArcNote/TabBarView.swift")
 

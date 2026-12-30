@@ -620,6 +620,9 @@ struct FlowDeckView: View {
         .onReceive(CardEngagementCenter.shared.likes) { state in
             store.applyLikeState(state)
             likeStore.applyCommitted(state)
+            if state.isLiked, state.cardID == store.currentCard?.id {
+                onboardingStore?.activate("explore.card_liked")
+            }
         }
         .onReceive(CardEngagementCenter.shared.favorites) { store.applyFavoriteState($0) }
     }

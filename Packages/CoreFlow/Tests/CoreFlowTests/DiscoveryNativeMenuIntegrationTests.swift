@@ -36,7 +36,11 @@ final class DiscoveryNativeMenuIntegrationTests: XCTestCase {
             XCTAssertTrue(menu.contains("onPrepare:"))
             XCTAssertTrue(menu.contains("onSpark:"), "Spark must continue the current session, not create a second generic Spark route")
         }
-        XCTAssertTrue(header.contains("onSpark: store.sparkCurrentDeeper"))
+        XCTAssertTrue(header.contains("onSpark: sparkDeeper"))
+        let continuation = try section("private func sparkDeeper()", until: "private var header: some View", in: view)
+        let parent = try XCTUnwrap(continuation.range(of: "pendingDeeperParent = store.activeActivityID"))
+        let request = try XCTUnwrap(continuation.range(of: "store.sparkCurrentDeeper()"))
+        XCTAssertLessThan(parent.lowerBound, request.lowerBound)
         XCTAssertTrue(result.contains("onSpark: onSparkDeeper"))
         XCTAssertTrue(view.contains("isMenuCardOwned: result.card.isOwner || result.card.author?.id == actorID"))
     }

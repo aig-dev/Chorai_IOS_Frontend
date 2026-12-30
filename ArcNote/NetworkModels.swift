@@ -230,14 +230,17 @@ struct User: Codable, Identifiable {
     let bio: String?
     let credit: Int
     let createdAt: String
+    let interestSelectionCompleted: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, username, email, bio, credit
         case avatar = "avatar_url"
         case createdAt = "created_at"
+        case interestSelectionCompleted = "interest_selection_completed"
     }
 
-    init(id: String, username: String, email: String, avatar: String?, bio: String?, credit: Int, createdAt: String) {
+    init(id: String, username: String, email: String, avatar: String?, bio: String?, credit: Int,
+         createdAt: String, interestSelectionCompleted: Bool? = nil) {
         self.id = id
         self.username = username
         self.email = email
@@ -245,6 +248,7 @@ struct User: Codable, Identifiable {
         self.bio = bio
         self.credit = credit
         self.createdAt = createdAt
+        self.interestSelectionCompleted = interestSelectionCompleted
     }
 
     init(from decoder: Decoder) throws {
@@ -256,6 +260,7 @@ struct User: Codable, Identifiable {
         bio = try container.decodeIfPresent(String.self, forKey: .bio)
         credit = try container.decode(Int.self, forKey: .credit)
         createdAt = try container.decode(String.self, forKey: .createdAt)
+        interestSelectionCompleted = try container.decodeIfPresent(Bool.self, forKey: .interestSelectionCompleted)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -267,6 +272,7 @@ struct User: Codable, Identifiable {
         try container.encodeIfPresent(bio, forKey: .bio)
         try container.encode(credit, forKey: .credit)
         try container.encode(createdAt, forKey: .createdAt)
+        try container.encodeIfPresent(interestSelectionCompleted, forKey: .interestSelectionCompleted)
     }
 }
 
@@ -634,13 +640,25 @@ struct UploadData: Codable {
 }
 
 // MARK: - 网络错误类型
+struct APIErrorDetails: Sendable {
+    let sparkOutcome: SparkExecutionOutcome?
+    let field: RegistrationField?
+    let retryAfterSeconds: Int?
+
+    init(payload: APIErrorPayload? = nil, retryAfterSeconds: Int? = nil) {
+        sparkOutcome = payload?.sparkOutcome
+        field = payload?.field
+        self.retryAfterSeconds = retryAfterSeconds
+    }
+}
+
 enum NetworkError: Error, LocalizedError {
     case invalidURL
     case noData
     case decodingError
     case encodingError
     case serverError(Int, String?)
-    case api(statusCode: Int, code: String?, message: String?, sparkOutcome: SparkExecutionOutcome? = nil)
+    case api(statusCode: Int, code: String?, message: String?, details: APIErrorDetails = .init())
     case networkError(Error)
     case unauthorized
     case forbidden

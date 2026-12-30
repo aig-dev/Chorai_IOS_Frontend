@@ -5,18 +5,30 @@ import CoreFlow
 struct ChooseInterestsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.cardNavigationOnboardingStore) private var onboardingStore
+    @State private var loadedActor: String?
     @State private var showTabBar = false
     @StateObject private var store: InterestSelectionStore
     private let actorID: String?
+    private let onSelection: (([String]) -> Void)?
     private let onComplete: (() -> Void)?
+
+    init(onComplete: @escaping () -> Void) {
+        _store = StateObject(wrappedValue: AuthManager.shared.registrationInterestStore())
+        self.actorID = nil
+        self.onSelection = nil
+        self.onComplete = onComplete
+    }
 
     init(
         service: any CoreInterestSelectionServing = NetworkCoreInterestSelectionService(),
         actorID: String? = nil,
+        onSelection: (([String]) -> Void)? = nil,
         onComplete: (() -> Void)? = nil
     ) {
         _store = StateObject(wrappedValue: InterestSelectionStore(service: service))
         self.actorID = actorID
+        self.onSelection = onSelection
         self.onComplete = onComplete
     }
 
@@ -122,7 +134,7 @@ struct ChooseInterestsView: View {
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(ChoraiTheme.secondaryInk)
                 AuthPrimaryButton(
-                    title: "Continue",
+                    title: saveErrorMessage == nil ? "Continue" : "Retry save",
                     isLoading: store.isSaving,
                     enabled: store.canSave,
                     loadingTitle: "Saving interests…",
@@ -142,14 +154,20 @@ struct ChooseInterestsView: View {
         .navigationBarBackButtonHidden(true)
         .navigationDestination(isPresented: $showTabBar) { TabBarView() }
         .onAppear(perform: loadInterests)
-        .onChange(of: store.phase) { phase in
-            guard phase == .saved || phase == .skipped else { return }
-            if let onComplete {
-                onComplete()
-            } else {
-                showTabBar = true
-            }
+        .onChange(of: store.phase, perform: finishIfNeeded)
+    }
+
+    private func finishIfNeeded(_ phase: InterestSelectionPhase) {
+        guard phase == .saved || phase == .skipped else { return }
+        guard let loadedActor, loadedActor == (actorID ?? AuthManager.shared.currentUser?.id) else { return }
+        self.loadedActor = nil
+        let domains = phase == .saved ? store.selectedDomains : []
+        if let onSelection {
+            onSelection(domains)
+        } else if actorID == nil, AuthManager.shared.needsInterestSelection {
+            onboardingStore?.useRegistrationInterests(domains, actorID: loadedActor)
         }
+        if let onComplete { onComplete() } else { showTabBar = true }
     }
 
     private var selectionLimitReached: Bool {
@@ -162,7 +180,13 @@ struct ChooseInterestsView: View {
     }
 
     private func loadInterests() {
-        store.load(actorID: actorID ?? AuthManager.shared.currentUser?.id ?? "")
+        loadedActor = actorID ?? AuthManager.shared.currentUser?.id
+        if store.phase == .saved || store.phase == .skipped {
+            // An in-flight save may have completed while access was reverified.
+            DispatchQueue.main.async { finishIfNeeded(store.phase) }
+            return
+        }
+        store.load(actorID: loadedActor ?? "")
     }
 
     private var loadErrorMessage: String? {
@@ -178,6 +202,8 @@ struct ChooseInterestsView: View {
     private func message(for error: InterestSelectionError) -> String {
         switch error {
         case .invalidActor: return "Your session is missing. Please sign in again."
+        case .transport(code: "invalid_selection_response"):
+            return "Your choices are still here. Retry to confirm them."
         case .transport: return "Check your connection and try again."
         }
     }

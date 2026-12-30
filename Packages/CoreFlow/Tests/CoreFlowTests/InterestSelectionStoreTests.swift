@@ -4,6 +4,55 @@ import XCTest
 
 @MainActor
 final class InterestSelectionStoreTests: XCTestCase {
+    func testEmptyCatalogWithNoSavedInterestsCanBeRetried() async {
+        let service = ScriptedInterestService(
+            options: [.success([]), .success(["Books"])], selections: [.success([]), .success([])], saves: []
+        )
+        let store = InterestSelectionStore(service: service)
+        store.load(actorID: "a")
+        await waitUntil { store.phase != .loading }
+        XCTAssertEqual(store.phase, .failed(.load, .transport(code: "empty_options")))
+        store.load(actorID: "a")
+        await waitUntil { store.phase != .loading }
+        XCTAssertEqual(store.options.map(\.value), ["Books"])
+        XCTAssertEqual(store.phase, .ready)
+    }
+
+    func testSwitchingActorsBeforeThePendingTaskRunsCannotSubmitThePreviousSelection() async {
+        let service = ScriptedInterestService(
+            options: [.success(["Art"]), .success(["Books"])],
+            selections: [.success([]), .success([])],
+            saves: [.success(["Art"])]
+        )
+        let store = InterestSelectionStore(service: service)
+        store.load(actorID: "a")
+        await waitUntil { store.phase == .ready }
+        store.toggle("Art")
+        store.save()
+        store.load(actorID: "b")
+        await waitUntil { store.phase == .ready }
+        let requests = await service.savedDomains()
+        XCTAssertTrue(requests.isEmpty)
+        XCTAssertEqual(store.options.map(\.value), ["Books"])
+        XCTAssertEqual(store.selectedDomains, [])
+    }
+
+    func testNineSavedDomainsAreKeptWhenTheGuideOnlyNeedsThree() async {
+        let values = (1...9).map { String(repeating: String($0), count: 64) }
+        let service = ScriptedInterestService(
+            options: [.success(values)], selections: [.success([])], saves: [.success(values)]
+        )
+        let store = InterestSelectionStore(service: service)
+        store.load(actorID: "a")
+        await waitUntil { store.phase == .ready }
+        values.forEach(store.toggle)
+        store.save()
+        await waitUntil { store.phase == .saved }
+        let requests = await service.savedDomains()
+        XCTAssertEqual(requests, [values])
+        XCTAssertEqual(store.selectedDomains, values)
+    }
+
     func testLoadMergesOptionsAndCurrentSelectionInGoOrder() async {
         let service = ScriptedInterestService(
             options: [.success([" Art ", "Technology", "art"])],
@@ -36,6 +85,24 @@ final class InterestSelectionStoreTests: XCTestCase {
 
         XCTAssertEqual(store.selectedDomains, Array(values.prefix(9)))
         XCTAssertTrue(store.canSave)
+    }
+
+    func testSelectionPreservesLegacyDomainMissingFromCatalogAndDoesNotSaveAfterSuccess() async {
+        let service = ScriptedInterestService(
+            options: [.success(["Art"])],
+            selections: [.success(["Legacy"])],
+            saves: [.success(["Legacy", "Art"])]
+        )
+        let store = InterestSelectionStore(service: service)
+        store.load(actorID: "act")
+        await waitUntil { store.phase == .ready }
+        XCTAssertEqual(store.selectedDomains, ["Legacy"])
+        store.toggle("Art")
+        store.save()
+        await waitUntil { store.phase == .saved }
+        XCTAssertFalse(store.canSave)
+        let saves = await service.savedDomains()
+        XCTAssertEqual(saves, [["Art", "Legacy"]])
     }
 
     func testSkipCancelsLoadAndNeverSaves() async {
@@ -81,11 +148,34 @@ final class InterestSelectionStoreTests: XCTestCase {
 
         XCTAssertEqual(store.selectedDomains, ["Art"])
 
+        store.load(actorID: "act_1")
+        await Task.yield()
+        let requests = await service.fetchCounts()
+        XCTAssertEqual(requests, .init(options: 1, selections: 1))
+        XCTAssertEqual(store.selectedDomains, ["Art"])
+        store.save()
         store.save()
         await waitUntil { store.phase == .saved }
 
         let saves = await service.savedDomains()
         XCTAssertEqual(saves, [["Art"], ["Art"]])
+    }
+
+    func testEmptyOrIncompleteSaveResponseKeepsTheWholeDraft() async {
+        let service = ScriptedInterestService(options: [.success(["Art", "Culture"])], selections: [.success(["Art"])],
+                                              saves: [.success([]), .success(["Art"])])
+        let store = InterestSelectionStore(service: service)
+        store.load(actorID: "act")
+        await waitUntil { store.phase == .ready }
+        store.toggle("Culture")
+        for _ in 0..<2 {
+            store.save()
+            await waitUntil { if case .failed(.save, _) = store.phase { return true }; return false }
+            XCTAssertEqual(store.selectedDomains, ["Art", "Culture"])
+        }
+        store.skip()
+        let saves = await service.savedDomains()
+        XCTAssertEqual(saves, [["Art", "Culture"], ["Art", "Culture"]])
     }
 
     func testNewActorLoadIgnoresOlderActorResponse() async {
