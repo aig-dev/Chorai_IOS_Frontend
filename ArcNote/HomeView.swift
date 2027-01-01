@@ -1711,10 +1711,12 @@ struct NotesCard: View {
                                       onTap: openCard)
                 .accessibilityIdentifier("home.card.body.\(card.id)")
             HStack(spacing: 7) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(card.tags, id: \.self) { tag in
-                            Text("#\(tag)").font(.caption).foregroundStyle(ChoraiTheme.ink.opacity(0.8))
+                if !card.tags.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(card.tags, id: \.self) { tag in
+                                Text("#\(tag)").font(.caption).foregroundStyle(ChoraiTheme.ink.opacity(0.8))
+                            }
                         }
                     }
                 }

@@ -8,6 +8,50 @@ import os
 
 @MainActor
 final class RecentNotesSyncUITests: XCTestCase {
+    func testLibraryCardActionsStayAlignedWithAndWithoutTags() throws {
+        continueAfterFailure = false
+        let server = try RecentNotesServer()
+        defer { server.stop() }
+        server.setTags(["Travel", "Mountains", "Photography", "Reflections", "Sketchbook", "Journeys"],
+                       for: "ast_21")
+        let app = XCUIApplication()
+        app.launchEnvironment = [
+            APIEnvironment.overrideEnvironmentKey: try server.start(),
+            "CHORAI_UI_TEST": "1", "CHORAI_UI_TEST_AUTH_TOKEN": server.token,
+            "CHORAI_UI_TEST_ACTOR_ID": server.actorID
+        ]
+        defer { app.terminate() }
+        app.launch()
+        let library = app.tabBars.buttons["Library"]
+        XCTAssertTrue(library.waitForExistence(timeout: 15))
+        library.tap()
+
+        func row(_ number: Int) -> (id: String, body: CGRect, menu: CGRect) {
+            let body = app.staticTexts.matching(NSPredicate(
+                format: "identifier BEGINSWITH %@ AND label == %@",
+                "home.card.body.local-note:", "Recent field note \(number)"
+            )).firstMatch
+            XCTAssertTrue(body.waitForExistence(timeout: 12))
+            let id = String(body.identifier.dropFirst("home.card.body.".count))
+            let menu = app.buttons["home.card.menu.\(id)"].firstMatch
+            XCTAssertTrue(menu.isHittable)
+            XCTAssertGreaterThanOrEqual(menu.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(menu.frame.width, 44)
+            return (id, body.frame, menu.frame)
+        }
+        let empty = row(22)
+        let tagged = row(21)
+        let first = app.staticTexts["#Travel"].firstMatch
+        XCTAssertTrue(first.isHittable)
+        print("Library row frames", empty.body, empty.menu, tagged.body, tagged.menu, first.frame)
+        XCTAssertEqual(empty.menu.midX, tagged.menu.midX, accuracy: 1)
+        XCTAssertEqual(empty.menu.midY - empty.body.maxY, 13, accuracy: 2)
+        XCTAssertEqual(first.frame.minY - tagged.body.maxY, 13, accuracy: 2)
+        app.scrollViews["home.card.tags.\(tagged.id)"].firstMatch.swipeLeft()
+        XCTAssertTrue(app.staticTexts["#Journeys"].firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["home.card.menu.\(tagged.id)"].firstMatch.isHittable)
+    }
+
     func testOpeningImageNoteDoesNotWriteAndOneEditStillSaves() throws {
         continueAfterFailure = false
         let server = try RecentNotesServer(includesRemoteImage: true, libraryFixture: .activeNote)
@@ -600,7 +644,10 @@ final class RecentNotesSyncUITests: XCTestCase {
         recent.tap()
         let editor = app.descendants(matching: .any).matching(identifier: "cardEditorBodyWebView").firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
-        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.10)).tap()
+        // The web view can exist while it is still blank. Tap its rendered paragraph.
+        let paragraph = editor.textViews.firstMatch.staticTexts.firstMatch
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 10))
+        paragraph.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         let edit = "Changed on this phone"
         app.typeText(edit)
@@ -723,6 +770,14 @@ final class RecentNotesServer: @unchecked Sendable {
     private var contentReads = 0
     var imageContentReads: Int { queue.sync { contentReads } }
     func serveImage(_ data: Data?) { queue.sync { imageBytes = data } }
+    func setTags(_ tags: [String], for assetID: String) {
+        queue.sync {
+            guard let index = cards.firstIndex(where: { $0["id"] as? String == assetID }) else {
+                return XCTFail("Unknown fixture card \(assetID)")
+            }
+            cards[index]["tags"] = tags
+        }
+    }
     private var verificationRestricted = false
     func restrictVerification() { queue.sync { verificationRestricted = true } }
     private var manifestIsReleased = false

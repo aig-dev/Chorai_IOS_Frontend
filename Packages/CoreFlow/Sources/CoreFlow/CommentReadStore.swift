@@ -42,7 +42,13 @@ public final class CommentReadStore: ObservableObject {
     private var total = 0
     private var nextPage: Int?
     private var readSession: UInt64?
-    private var requestID = UUID()
+    private struct PendingRead: Equatable {
+        let session: UInt64
+        let cardID: String
+        let page: Int
+        let id = UUID()
+    }
+    private var pending: PendingRead?
     private var subscriptions = Set<AnyCancellable>()
 
     public init(session: @escaping () -> UInt64?, fetch: @escaping FetchPage) {
@@ -78,7 +84,7 @@ public final class CommentReadStore: ObservableObject {
         // An unopened/already closed store has no active read to invalidate.
         // Avoid publishing an unchanged idle state during session restoration.
         guard cardID != nil else { return }
-        requestID = UUID()
+        pending = nil
         cardID = nil
         hasFirstPage = false
         nextPage = nil
@@ -92,7 +98,11 @@ public final class CommentReadStore: ObservableObject {
         load(nextPage)
     }
 
-    public func refresh() { load(1) }
+    public func refresh(requiringNewRead: Bool = false) {
+        // A read started before a rejected write cannot revalidate current access.
+        if requiringNewRead { pending = nil }
+        load(1)
+    }
 
     public func retry() {
         guard case .failed(let page) = phase else { return }
@@ -101,11 +111,13 @@ public final class CommentReadStore: ObservableObject {
 
     private func load(_ page: Int) {
         guard let id = cardID, let readSession, readSession == session() else { return }
-        let request = UUID()
-        requestID = request
+        if let pending, pending.session == readSession, pending.cardID == id, pending.page == page { return }
+        let request = PendingRead(session: readSession, cardID: id, page: page)
+        pending = request
         phase = page == 1 ? (hasFirstPage ? .refreshing : .loading) : .loadingMore
         fetch(id, page, pageSize) { [weak self] result in
-            guard let self, requestID == request, session() == readSession else { return }
+            guard let self, pending == request, cardID == id, session() == readSession else { return }
+            pending = nil
             switch result {
             case .page(let rows, let count):
                 guard rows.allSatisfy({ $0.cardId == nil || $0.cardId == id }) else {
@@ -150,7 +162,7 @@ public final class CommentReadStore: ObservableObject {
         }
         guard cardID == id else { return cachedCount }
         guard !alreadyLoaded else { return hasFirstPage ? total : nil }
-        requestID = UUID()
+        pending = nil
         let wasReading = phase == .refreshing || phase == .loading || phase == .loadingMore
         let position = comment.parentCommentId == nil ? 0 : flatComments.count
         flatComments.insert(comment, at: position)
@@ -179,7 +191,7 @@ public final class CommentReadStore: ObservableObject {
         let remaining = flatComments.filter { !removed.contains($0.id) }
         let removedCount = flatComments.count - remaining.count
         guard removedCount > 0 else { return nil }
-        requestID = UUID()
+        pending = nil
         flatComments = remaining
         total = max(0, total - removedCount)
         if var saved = recent.value(for: id) {

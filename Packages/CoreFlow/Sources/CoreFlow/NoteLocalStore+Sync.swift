@@ -125,9 +125,31 @@ extension NoteLocalStore {
         let scope = scope
         return try await transaction { context in
             let reserved = try Self.reservedCreateIDs(scope: scope, in: context)
-            return try snapshots.compactMap {
-                guard !reserved.contains($0.assetID) else { return nil }
-                return try Self.applyRemote($0, localID: nil, expectedGeneration: nil, scope: scope, in: context)
+            let candidates = reserved.isEmpty ? snapshots : snapshots.filter { !reserved.contains($0.assetID) }
+            guard !candidates.isEmpty else { return [] }
+
+            // Fetch only matching identities. Keep duplicate rows visible so corruption still fails closed.
+            let request = NSFetchRequest<NSDictionary>(entityName: "LocalNote")
+            request.resultType = .dictionaryResultType
+            request.propertiesToFetch = ["serverAssetID"]
+            request.predicate = NSPredicate(format: "serverAssetID IN %@", candidates.map(\.assetID) as NSArray)
+            // SQLite matches exact identifier bytes. Swift String also equates Unicode variants.
+            var known = Set<Data>()
+            for row in try context.fetch(request) {
+                guard let id = row["serverAssetID"] as? String, known.insert(Data(id.utf8)).inserted else {
+                    throw NoteLocalStoreError.corruptRecord
+                }
+            }
+            return try candidates.compactMap { snapshot in
+                guard !snapshot.assetID.isEmpty, !snapshot.syncToken.isEmpty else {
+                    throw NoteLocalStoreError.invalidIdentity
+                }
+                guard known.insert(Data(snapshot.assetID.utf8)).inserted else { return nil }
+                // Each local ID is fresh. The unique constraint and error merge policy reject collisions.
+                let note = Self.newRemoteNote(from: snapshot)
+                let row = NSEntityDescription.insertNewObject(forEntityName: "LocalNote", into: context)
+                try Self.write(note, scope: scope, to: row)
+                return note
             }
         }
     }
@@ -161,12 +183,24 @@ extension NoteLocalStore {
             }
             note.bodyRevision += 1
             note.generation += 1
+            applyFields(from: snapshot, to: &note)
         } else {
             guard expectedGeneration == nil else { throw NoteLocalStoreError.staleGeneration }
             // A second manifest/detail request cannot insert another copy of the same remote note.
             guard try Self.row(key: "serverAssetID", value: snapshot.assetID, in: context) == nil else { return nil }
-            note = OfflineNote(localID: UUID().uuidString, body: snapshot.body, now: snapshot.createdAt ?? Date())
+            note = newRemoteNote(from: snapshot)
         }
+        try Self.write(note, scope: scope, in: context)
+        return note
+    }
+
+    private static func newRemoteNote(from snapshot: NoteRemoteSnapshot) -> OfflineNote {
+        var note = OfflineNote(localID: UUID().uuidString, body: snapshot.body, now: snapshot.createdAt ?? Date())
+        applyFields(from: snapshot, to: &note)
+        return note
+    }
+
+    private static func applyFields(from snapshot: NoteRemoteSnapshot, to note: inout OfflineNote) {
         note.serverAssetID = snapshot.assetID
         note.body = snapshot.body
         note.acknowledgedBodyRevision = note.bodyRevision
@@ -181,7 +215,5 @@ extension NoteLocalStore {
         note.updatedAt = snapshot.updatedAt ?? note.updatedAt
         note.remoteSnapshot = nil
         note.syncIssue = nil
-        try Self.write(note, scope: scope, in: context)
-        return note
     }
 }

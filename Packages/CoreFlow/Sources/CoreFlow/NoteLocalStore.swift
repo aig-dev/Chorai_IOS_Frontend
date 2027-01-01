@@ -241,6 +241,10 @@ public actor NoteLocalStore {
     static func write(_ note: OfflineNote, scope: NoteStoreScope, in context: NSManagedObjectContext) throws {
         let row = try row(localID: note.localID, in: context)
             ?? NSEntityDescription.insertNewObject(forEntityName: "LocalNote", into: context)
+        try write(note, scope: scope, to: row)
+    }
+
+    static func write(_ note: OfflineNote, scope: NoteStoreScope, to row: NSManagedObject) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let bytes = try encoder.encode(Envelope(formatVersion: 1, scope: scope, note: note))

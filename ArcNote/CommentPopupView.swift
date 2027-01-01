@@ -102,7 +102,7 @@ final class CommentPopupManager: ObservableObject {
                 case .failure(let error):
                     guard stillPresented else { return }
                     // A failed reply can refer to a missing/private parent. Recheck the card's read endpoint.
-                    if error.invalidatesCardRead { self.reads.refresh() }
+                    if error.invalidatesCardRead { self.reads.refresh(requiringNewRead: true) }
                     if case .unauthorized = error {
                         self.hide()
                         NotificationCenter.default.post(name: NSNotification.Name("UnauthorizedError"), object: nil)

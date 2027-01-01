@@ -69,6 +69,59 @@ private final class DetailRequestLifetime: Sendable {
     }
 }
 
+/// The manager owns a single GET. A subscriber owns only its own observation.
+/// Completed values leave this table before delivery, including reentrant reads.
+@MainActor
+private final class SupplementaryReads<Value: Sendable> {
+    // All publishers for the same ID share one ticket until invalidation. They
+    // keep both the ticket and its key alive, not the manager's lookup table.
+    @MainActor
+    final class Ticket {
+        let key: NSString
+        var valid = true
+
+        init(_ id: String) { key = id as NSString }
+    }
+
+    private let tickets = NSMapTable<NSString, Ticket>.weakToWeakObjects()
+
+    func ticket(for id: String) -> Ticket {
+        if let current = tickets.object(forKey: id as NSString) { return current }
+        let ticket = Ticket(id)
+        tickets.setObject(ticket, forKey: ticket.key)
+        return ticket
+    }
+
+    func invalidate(_ id: String) -> Pending? {
+        let key = id as NSString
+        tickets.object(forKey: key)?.valid = false
+        tickets.removeObject(forKey: key)
+        return pending.removeValue(forKey: id)
+    }
+
+    @MainActor
+    final class Pending {
+        let lifetime = DetailRequestLifetime()
+        let result = CurrentValueSubject<Value?, NetworkError>(nil)
+        private let isCurrent: () -> Bool
+
+        init(isCurrent: @escaping () -> Bool) { self.isCurrent = isCurrent }
+
+        var publisher: AnyPublisher<Value, NetworkError> {
+            // A previous subscriber can synchronously revoke this ID or session.
+            // Filtering after first() still completes every retired waiter.
+            result.compactMap { $0 }.first().filter { [isCurrent] _ in isCurrent() }.eraseToAnyPublisher()
+        }
+
+        func cancel(_ error: NetworkError = .networkError(CancellationError())) {
+            lifetime.cancel()
+            result.send(completion: .failure(error))
+        }
+    }
+
+    var pending: [String: Pending] = [:]
+}
+
 // MARK: 网络管理器
 @MainActor
 final class NetworkManager: ObservableObject, Sendable {
@@ -84,6 +137,9 @@ final class NetworkManager: ObservableObject, Sendable {
     private let responseDecodeQueue = DispatchQueue(label: "app.chorai.response-decode", qos: .userInitiated)
     private let errorPresenter: ((String) -> Void)?
     private var authToken: String?
+    private let linkReads = SupplementaryReads<CardLinksResponse>()
+    private let followReads = SupplementaryReads<UserProfileResponse>()
+    private var readSession = UUID()
     private let reachabilityManager = NetworkReachabilityManager()
 
     // MARK: 发布者
@@ -121,16 +177,72 @@ final class NetworkManager: ObservableObject, Sendable {
         self.baseURL = baseURL
         self.session = session
         self.errorPresenter = errorPresenter
+        let center = NotificationCenter.default
+        center.publisher(for: .cardReadSessionDidChange).sink { [weak self] _ in
+            self?.resetSupplementaryReads()
+        }.store(in: &cancellables)
+        center.publisher(for: .cardReadInvalidated).sink { [weak self] event in
+            guard let self, let id = event.object as? String,
+                  let read = linkReads.invalidate(id) else { return }
+            read.cancel()
+            finishCancelledRead()
+        }.store(in: &cancellables)
         if startsMonitoring { startNetworkMonitoring() }
     }
 
     // MARK: 认证相关
     func setAuthToken(_ token: String) {
+        guard authToken != token else { return }
         self.authToken = token
+        resetSupplementaryReads()
     }
 
     func clearAuthToken() {
         self.authToken = nil
+        resetSupplementaryReads()
+    }
+
+    private func resetSupplementaryReads() {
+        readSession = UUID()
+        let links = linkReads.pending.values
+        let follows = followReads.pending.values
+        linkReads.pending.removeAll()
+        followReads.pending.removeAll()
+        links.forEach { $0.cancel() }
+        follows.forEach { $0.cancel() }
+        if !links.isEmpty || !follows.isEmpty { finishCancelledRead() }
+    }
+
+    private func finishCancelledRead() {
+        if linkReads.pending.isEmpty && followReads.pending.isEmpty { isLoading = false }
+    }
+
+    private func sharedRead<Value: Codable & Sendable>(
+        _ reads: SupplementaryReads<Value>, id: String, endpoint: String,
+        parameters: Parameters? = nil
+    ) -> AnyPublisher<Value, NetworkError> {
+        if let existing = reads.pending[id] { return existing.publisher }
+        let session = readSession
+        let ticket = reads.ticket(for: id)
+        let read = SupplementaryReads<Value>.Pending { [weak self] in
+            ticket.valid && self?.readSession == session
+        }
+        reads.pending[id] = read
+        let request = startRequest(
+            endpoint: endpoint, method: .get, parameters: parameters, encoding: URLEncoding.default,
+            responseType: Value.self, presentsError: true, acceptResult: { read.lifetime.finish() }
+        ) { result in
+            guard reads.pending[id] === read else { return }
+            reads.pending[id] = nil
+            switch result {
+            case .success(let value): read.result.send(value)
+            case .failure(let error):
+                if error.invalidatesCardRead { _ = reads.invalidate(id) }
+                read.result.send(completion: .failure(error))
+            }
+        }
+        read.lifetime.install(request)
+        return read.publisher
     }
 
     /// Capture once when a user-scoped feature is created. A retired feature
@@ -275,6 +387,7 @@ final class NetworkManager: ObservableObject, Sendable {
         presentsError: Bool = true,
         suppressesPayloadLogging: Bool = false,
         isCredentialExchange: Bool = false,
+        onSuccess: (@MainActor @Sendable (T) -> Void)? = nil,
         admission: (@MainActor @Sendable () -> Bool)? = nil
     ) -> AnyPublisher<T, NetworkError> {
         // Preserve the existing eager, shared Future semantics for mutations.
@@ -288,6 +401,10 @@ final class NetworkManager: ObservableObject, Sendable {
                     presentsError: presentsError, isCredentialExchange: isCredentialExchange,
                     completion: { result in
                         guard admission?() != false else { promise(.failure(.unauthorized)); return }
+                        if let onSuccess, case .success(let value) = result {
+                            onSuccess(value)
+                            guard admission?() != false else { promise(.failure(.unauthorized)); return }
+                        }
                         promise(result)
                     }
                 )
@@ -1634,6 +1751,10 @@ extension NetworkManager {
         let confirmed = try receipt(value)
         try await journal.complete(attempt, receipt: confirmed)
         try checkNoteSyncSession(scope, token: token, generation: generation)
+        // Detach both directions before any waiter can reenter after the receipt.
+        let oldLinks = [attempt.sourceID, attempt.targetID].compactMap { linkReads.invalidate($0) }
+        oldLinks.forEach { $0.cancel(.networkError(ChangedLinkSnapshot())) }
+        if !oldLinks.isEmpty { finishCancelledRead() }
         guard attempt.noteLinkID == noteLinkID, operation != .link || confirmed.state == .active else {
             throw NetworkError.api(statusCode: 409, code: "link_previous_request_recovered", message: "The earlier link request was recovered. Refresh and retry your current change.")
         }
@@ -2742,16 +2863,25 @@ extension NetworkManager {
 
     // MARK: 关注相关API
 
+    private func retireFollowStatus(_ authorID: String) {
+        guard let read = followReads.invalidate(authorID) else { return }
+        read.cancel()
+        finishCancelledRead()
+    }
+
     /// 关注用户
     func followUser(
         targetActorId: String,
         presentsError: Bool = true
     ) -> AnyPublisher<FollowResponse, NetworkError> {
+        let session = readSession
         return self.request(
             endpoint: "/api/follows/\(targetActorId)",
             method: .post,
             responseType: FollowResponse.self,
-            presentsError: presentsError
+            presentsError: presentsError,
+            onSuccess: { [weak self] in if $0.success { self?.retireFollowStatus(targetActorId) } },
+            admission: { [weak self] in self?.readSession == session }
         )
     }
 
@@ -2760,11 +2890,14 @@ extension NetworkManager {
         targetActorId: String,
         presentsError: Bool = true
     ) -> AnyPublisher<UnfollowResponse, NetworkError> {
+        let session = readSession
         return self.request(
             endpoint: "/api/follows/\(targetActorId)",
             method: .delete,
             responseType: UnfollowResponse.self,
-            presentsError: presentsError
+            presentsError: presentsError,
+            onSuccess: { [weak self] in if $0.success { self?.retireFollowStatus(targetActorId) } },
+            admission: { [weak self] in self?.readSession == session }
         )
     }
 
@@ -2774,12 +2907,7 @@ extension NetworkManager {
             return Fail(error: NetworkError.serverError(400, "Go profile API supports one follow-status target per request")).eraseToAnyPublisher()
         }
 
-        return self.request(
-            endpoint: "/api/v1/profile/\(targetActorId)",
-            method: .get,
-            encoding: URLEncoding.default,
-            responseType: UserProfileResponse.self
-        )
+        return sharedRead(followReads, id: targetActorId, endpoint: "/api/v1/profile/\(targetActorId)")
         .map { response in
             FollowStatusResponse(
                 success: response.success,
@@ -2878,19 +3006,21 @@ extension NetworkManager {
 
     // MARK: - 卡片链接API
 
-    /// 获取卡片链接
-    func getCardLinks(cardId: String) -> AnyPublisher<CardLinksResponse, NetworkError> {
-        let parameters: Parameters = [
-            "include": "cards"
-        ]
+    private struct ChangedLinkSnapshot: Error {}
 
-        return self.request(
-            endpoint: "/api/cards/\(cardId)/links",
-            method: .get,
-            parameters: parameters,
-            encoding: URLEncoding.default,
-            responseType: CardLinksResponse.self
-        )
+    /// 获取卡片链接
+    func getCardLinks(cardId: String, requiringNewRead: Bool = false) -> AnyPublisher<CardLinksResponse, NetworkError> {
+        let session = readSession
+        let old = requiringNewRead ? linkReads.invalidate(cardId) : nil
+        let read = sharedRead(linkReads, id: cardId, endpoint: "/api/cards/\(cardId)/links", parameters: ["include": "cards"])
+        old?.cancel(.networkError(ChangedLinkSnapshot()))
+        // An active editor still needs unrelated links. Rejoin the post-write GET
+        // only for a confirmed mutation or explicit refresh, never for access loss.
+        return read.catch { [weak self] error -> AnyPublisher<CardLinksResponse, NetworkError> in
+            guard case .networkError(is ChangedLinkSnapshot) = error,
+                  let self, self.readSession == session else { return Fail(error: error).eraseToAnyPublisher() }
+            return self.getCardLinks(cardId: cardId)
+        }.eraseToAnyPublisher()
     }
 
     func commitMergeJob(
