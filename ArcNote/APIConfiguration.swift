@@ -8,7 +8,8 @@ struct APIConfiguration {
         ) as? String
     }
 
-    private static var resolvedBaseURL: APIBaseURLResolution {
+    // Both inputs are fixed at launch. Account and access checks remain live.
+    private static let resolvedBaseURL: APIBaseURLResolution = {
         do {
             return try APIBaseURLResolver.resolve(
                 processEnvironment: ProcessInfo.processInfo.environment,
@@ -17,7 +18,7 @@ struct APIConfiguration {
         } catch {
             preconditionFailure(String(describing: error))
         }
-    }
+    }()
 
     static var configuredEnvironment: APIEnvironment {
         guard let rawValue = compiledEnvironmentName,

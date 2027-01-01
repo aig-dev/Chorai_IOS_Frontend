@@ -32,6 +32,10 @@ struct DetailView: View {
     // 关注相关状态
     @State private var isFollowing = false
     @State private var isFollowLoading = false
+    @State private var followAuthorID: String?
+    @State private var followRead: AnyCancellable?
+    @State private var followWrite: AnyCancellable?
+    @State private var linkRead: AnyCancellable?
     
     let cardId: String
     
@@ -324,6 +328,7 @@ struct DetailView: View {
         }
         .onDisappear {
             cardDetailManager.cancelRead()
+            stopSupplementaryReads()
             ownedCardRefreshRequestID = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: .cardReadInvalidated)) { event in
@@ -333,13 +338,8 @@ struct DetailView: View {
             clearReadAttachments()
         }
         .onChange(of: cardId) { newCardId in
-            cancellables.removeAll()
-            relatedNotes = []
-            isFollowing = false
-            isLoadingLinks = false
+            clearReadAttachments()
             isRelatedNotesExpanded = false
-            committedOwnedCardState = nil
-            ownedCardActionRefresh = nil
             ownedCardRefreshFailed = false
             if !newCardId.isEmpty {
                 loadCardDetail()
@@ -598,10 +598,21 @@ struct DetailView: View {
     }
 
     // MARK: 加载卡片详情
+    private func stopSupplementaryReads() {
+        linkRead?.cancel()
+        followRead?.cancel()
+        linkRead = nil
+        followRead = nil
+        isLoadingLinks = false
+    }
+
     private func clearReadAttachments() {
+        stopSupplementaryReads()
+        followWrite?.cancel()
+        followWrite = nil
+        followAuthorID = nil
         cancellables.removeAll()
         relatedNotes = []
-        isLoadingLinks = false
         isFollowing = false
         isFollowLoading = false
         isFavoriteLoading = false
@@ -639,7 +650,7 @@ struct DetailView: View {
                     ownedCardRefreshFailed = false
                 }
                 showEngagement(cardDetail)
-                loadRelatedNotes()
+                loadRelatedNotes(requiringNewRead: requiringNewRead)
                 checkFollowStatus()
             case .failure(let error):
                 if error.invalidatesCardRead {
@@ -668,34 +679,32 @@ struct DetailView: View {
     }
     
     // MARK: - 加载关联笔记
-    private func loadRelatedNotes() {
-      
-        
+    private func loadRelatedNotes(requiringNewRead: Bool) {
+        linkRead?.cancel()
+        linkRead = nil
+        guard let session = AuthManager.shared.cardReadSession else {
+            relatedNotes = []
+            isLoadingLinks = false
+            return
+        }
         isLoadingLinks = true
-        print("加载关联笔记: cardId=\(cardId)")
-        
-        NetworkManager.shared.getCardLinks(cardId: cardId)
-            .receive(on: DispatchQueue.main)
-            .sink(
-                receiveCompletion: { completion in
-                    self.isLoadingLinks = false
-                    if case .failure(let error) = completion {
-                        print("加载关联笔记失败: \(error.localizedDescription)")
-                    }
-                },
-                receiveValue: { response in
-                    if response.success {
-                        let allLinks = response.data.incomingLinks + response.data.outgoingLinks
-                        var seen = Set<String>()
-                        self.relatedNotes = allLinks.filter { seen.insert($0.linkedCardId).inserted }
-                    } else {
-                        print("关联笔记失败: \(response.message ?? "未知错误")")
-                    }
+        // NetworkManager delivers on MainActor. Avoid a second queue hop between
+        // checking the active request and committing it to this detail screen.
+        linkRead = NetworkManager.shared.getCardLinks(cardId: cardId, requiringNewRead: requiringNewRead)
+            .sink(receiveCompletion: { completion in
+                isLoadingLinks = false
+                if case .failure(let error) = completion, error.invalidatesCardRead {
+                    relatedNotes = []
                 }
-            )
-            .store(in: &cancellables)
+            }, receiveValue: { response in
+                guard response.success, AuthManager.shared.cardReadSession == session,
+                      displayedDetail?.id == cardId else { return }
+                let allLinks = response.data.incomingLinks + response.data.outgoingLinks
+                var seen = Set<String>()
+                relatedNotes = allLinks.filter { seen.insert($0.linkedCardId).inserted }
+            })
     }
-    
+
     // MARK: - 收藏功能
     private func toggleFavorite() {
         guard AuthManager.shared.currentUser != nil else {
@@ -809,98 +818,50 @@ struct DetailView: View {
     
     // MARK: 关注功能
     private func checkFollowStatus() {
-        guard AuthManager.shared.currentUser != nil else {
-            print("用户未登录，无法检查关注状态")
-            return
+        followRead?.cancel()
+        followRead = nil
+        let author = displayedDetail?.author?.actorId
+        if followAuthorID != author {
+            followWrite?.cancel()
+            followWrite = nil
+            followAuthorID = author
+            isFollowing = false
+            isFollowLoading = false
         }
-        
-        guard let authorId = displayedDetail?.author?.actorId else {
-            print("无法获取作者ID")
-            return
-        }
-        
-        
-        NetworkManager.shared.checkFollowStatus(targetActorIds: [authorId])
-            .receive(on: DispatchQueue.main)
-            .sink(
-                receiveCompletion: { completion in
-                    if case .failure(let error) = completion {
-                        print("关注状态失败: \(error.localizedDescription)")
-                    }
-                },
-                receiveValue: { response in
-                    if response.success {
-                        let followStatus = response.data[authorId] ?? false
-                        self.isFollowing = followStatus
-                        print("关注状态: \(followStatus)")
-                    } else {
-                        print("检查关注状态失败: 服务器返回失败")
-                    }
+        guard !isFollowLoading, let author, let session = AuthManager.shared.cardReadSession else { return }
+        followRead = NetworkManager.shared.checkFollowStatus(targetActorIds: [author])
+            .sink(receiveCompletion: { completion in
+                if case .failure(let error) = completion, error.invalidatesCardRead {
+                    isFollowing = false
                 }
-            )
-            .store(in: &cancellables)
+            }, receiveValue: { response in
+                guard response.success, AuthManager.shared.cardReadSession == session,
+                      displayedDetail?.id == cardId, displayedDetail?.author?.actorId == author else { return }
+                isFollowing = response.data[author] ?? false
+            })
     }
-    
+
     private func toggleFollow() {
-        guard !isFollowLoading else { return }
-        guard AuthManager.shared.currentUser != nil else {
-            print("用户未登录")
-            return
-        }
-        
-        guard let authorId = displayedDetail?.author?.actorId else {
-            print("无法获取作者ID")
-            return
-        }
-        
+        guard !isFollowLoading, let session = AuthManager.shared.cardReadSession,
+              let author = displayedDetail?.author?.actorId else { return }
+        followAuthorID = author
+        let following = !isFollowing
         isFollowLoading = true
-        
-        if isFollowing {
-            // 取消关注
-            NetworkManager.shared.unfollowUser(targetActorId: authorId)
-                .receive(on: DispatchQueue.main)
-                .sink(
-                    receiveCompletion: { completion in
-                        isFollowLoading = false
-                        if case .failure(let error) = completion {
-                            print("失败: \(error.localizedDescription)")
-                        }
-                    },
-                    receiveValue: { response in
-                        if response.success {
-                            self.isFollowing = false
-                            print("取消关注成功")
-                        } else {
-                            print("失败: 服务器返回失败")
-                        }
-                    }
-                )
-                .store(in: &cancellables)
-        } else {
-            // 关注
-            
-            NetworkManager.shared.followUser(targetActorId: authorId)
-                .receive(on: DispatchQueue.main)
-                .sink(
-                    receiveCompletion: { completion in
-                        isFollowLoading = false
-                        if case .failure(let error) = completion {
-                            print("关注失败: \(error.localizedDescription)")
-                        }
-                    },
-                    receiveValue: { response in
-                        if response.success {
-                            self.isFollowing = true
-                            print("关注成功: \(response.message)")
-                        } else {
-                            print("关注失败: 服务器返回失败")
-                        }
-                    }
-                )
-                .store(in: &cancellables)
-        }
+        let network = NetworkManager.shared
+        let write = following
+            ? network.followUser(targetActorId: author).map(\.success).eraseToAnyPublisher()
+            : network.unfollowUser(targetActorId: author).map(\.success).eraseToAnyPublisher()
+        followWrite = write.sink(receiveCompletion: { _ in
+            isFollowLoading = false
+        }, receiveValue: { success in
+            guard success, AuthManager.shared.cardReadSession == session,
+                  displayedDetail?.id == cardId, displayedDetail?.author?.actorId == author else { return }
+            followRead?.cancel()
+            followRead = nil
+            isFollowing = following
+        })
     }
-    
+
     // MARK: - 格式化日期
     private func formatDate(_ dateString: String) -> String {
         CardTimestamp.dateOnly(from: dateString)

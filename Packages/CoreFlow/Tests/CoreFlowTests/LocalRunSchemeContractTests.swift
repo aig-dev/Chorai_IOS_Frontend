@@ -307,6 +307,8 @@ final class LocalRunSchemeContractTests: XCTestCase {
         )
 
         XCTAssertLessThan(overrideRange.lowerBound, compiledRange.lowerBound)
+        XCTAssertTrue(source.contains("static let resolvedBaseURL: APIBaseURLResolution"),
+                      "Resolve immutable launch inputs once while preserving the process override")
         XCTAssertTrue(source.contains("APIBaseURLResolver.resolve"))
         XCTAssertTrue(source.contains("preconditionFailure"))
         XCTAssertTrue(catalog.contains("APIEnvironment.normalizedBaseURL"))
